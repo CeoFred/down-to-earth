@@ -29,8 +29,13 @@ if (!app.isPackaged) {
 
 let mainWindow = null;
 let projectorWindow = null;
-const PROJECTOR_FULLSCREEN_KEEPALIVE_MS = 5000;
-let projectorFullscreenKeepAlive = null;
+const PROJECTOR_KEEPALIVE_MS = 2000;
+let projectorKeepAlive = null;
+let projectorPinned = false; // pinned = always-on-top window covering an external display
+let projectorExpanded = true; // pinned windows only: false once the user leaves fullscreen
+let projectorPageVisible = true; // reported by the projector page (false when covered)
+let preferredProjectorDisplayId = null;
+let lastProjectorStatusKey = '';
 
 let timerInterval = null;
 let remainingMs = 0;
@@ -312,7 +317,7 @@ io.on('connection', (socket) => {
       switch (action) {
         case 'open':
           createProjectorWindow(displayId);
-          updateProjectorFullscreenKeepAlive();
+          updateProjectorKeepAlive();
           success = true;
           break;
         case 'close':
@@ -325,9 +330,8 @@ io.on('connection', (socket) => {
           break;
         case 'fullscreen':
           if (projectorWindow) {
-            const isFull = projectorWindow.isFullScreen();
-            projectorWindow.setFullScreen(!isFull);
-            updateProjectorFullscreenKeepAlive();
+            toggleProjectorFullscreen();
+            updateProjectorKeepAlive();
             broadcastProjectorStatus();
           }
           success = true;
@@ -339,16 +343,14 @@ io.on('connection', (socket) => {
           success = true;
           break;
         case 'focus': // Changed from bringToFront to match renderer
-          if (projectorWindow) {
-            projectorWindow.show();
-            projectorWindow.focus();
-          }
+          bringProjectorToFront();
+          broadcastProjectorStatusIfChanged();
           success = true;
           break;
         case 'setDisplay':
           if (displayId) {
             createProjectorWindow(displayId);
-            updateProjectorFullscreenKeepAlive();
+            updateProjectorKeepAlive();
             success = true;
           }
           break;
@@ -675,88 +677,164 @@ function createMainWindow() {
   });
 }
 
-function shouldKeepProjectorFullscreen() {
-  return Boolean(
-    projectorWindow &&
-    !projectorWindow.isDestroyed() &&
-    isRunning &&
-    !isPaused
-  );
+function hasProjectorWindow() {
+  return Boolean(projectorWindow && !projectorWindow.isDestroyed());
 }
 
-function enforceProjectorFullscreen() {
-  if (!shouldKeepProjectorFullscreen()) return;
+function resolveProjectorDisplay(displayId) {
+  const displays = screen.getAllDisplays();
+  const primaryId = screen.getPrimaryDisplay().id;
+  const wanted = displays.find((d) => String(d.id) === String(displayId));
+  return wanted || displays.find((d) => d.id !== primaryId) || displays[0];
+}
 
-  try {
-    if (!projectorWindow.isVisible()) {
-      projectorWindow.show();
-    }
-    if (!projectorWindow.isFullScreen()) {
-      projectorWindow.setFullScreen(true);
-      broadcastProjectorStatus();
-    }
-  } catch (err) {
-    console.error('Unable to keep projector fullscreen:', err);
+// Only external displays are pinned, so the projector never covers the controller.
+function shouldPinOnDisplay(display) {
+  return display.id !== screen.getPrimaryDisplay().id;
+}
+
+function pinProjectorWindow(display) {
+  projectorExpanded = true;
+  projectorWindow.setBounds(display.bounds);
+  projectorWindow.setAlwaysOnTop(true, 'screen-saver');
+  if (process.platform === 'darwin') {
+    projectorWindow.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
+  }
+  projectorWindow.showInactive();
+  projectorWindow.moveTop();
+}
+
+function toggleProjectorFullscreen() {
+  if (!hasProjectorWindow()) return;
+
+  if (!projectorPinned) {
+    projectorWindow.setFullScreen(!projectorWindow.isFullScreen());
+  } else if (projectorExpanded) {
+    const { x, y, width, height } = screen.getDisplayMatching(projectorWindow.getBounds()).bounds;
+    projectorExpanded = false;
+    projectorWindow.setAlwaysOnTop(false);
+    projectorWindow.setBounds({
+      x: x + Math.round(width / 4),
+      y: y + Math.round(height / 4),
+      width: Math.round(width / 2),
+      height: Math.round(height / 2),
+    });
+  } else {
+    pinProjectorWindow(screen.getDisplayMatching(projectorWindow.getBounds()));
   }
 }
 
-function updateProjectorFullscreenKeepAlive() {
-  if (shouldKeepProjectorFullscreen()) {
-    if (!projectorFullscreenKeepAlive) {
-      projectorFullscreenKeepAlive = setInterval(enforceProjectorFullscreen, PROJECTOR_FULLSCREEN_KEEPALIVE_MS);
-      projectorFullscreenKeepAlive.unref?.();
+function bringProjectorToFront() {
+  if (!hasProjectorWindow()) return;
+
+  if (projectorWindow.isMinimized()) projectorWindow.restore();
+  if (projectorPinned) {
+    pinProjectorWindow(screen.getDisplayMatching(projectorWindow.getBounds()));
+  } else {
+    projectorWindow.show();
+    projectorWindow.focus();
+  }
+}
+
+function enforceProjectorPresence() {
+  if (!hasProjectorWindow()) return;
+
+  const timerLive = isRunning && !isPaused;
+
+  try {
+    if (projectorPinned) {
+      const display = screen.getDisplayMatching(projectorWindow.getBounds());
+      if (timerLive && !projectorExpanded) {
+        pinProjectorWindow(display);
+      } else if (projectorExpanded) {
+        if (projectorWindow.isMinimized()) projectorWindow.restore();
+        if (!projectorWindow.isVisible()) projectorWindow.showInactive();
+        const bounds = projectorWindow.getBounds();
+        if (['x', 'y', 'width', 'height'].some((key) => bounds[key] !== display.bounds[key])) {
+          projectorWindow.setBounds(display.bounds);
+        }
+        projectorWindow.moveTop();
+      }
+    } else if (timerLive) {
+      if (!projectorWindow.isVisible()) projectorWindow.show();
+      if (!projectorWindow.isFullScreen()) projectorWindow.setFullScreen(true);
     }
-    enforceProjectorFullscreen();
+  } catch (err) {
+    console.error('Unable to keep projector on screen:', err);
+  }
+
+  broadcastProjectorStatusIfChanged();
+}
+
+function updateProjectorKeepAlive() {
+  if (hasProjectorWindow()) {
+    if (!projectorKeepAlive) {
+      projectorKeepAlive = setInterval(enforceProjectorPresence, PROJECTOR_KEEPALIVE_MS);
+      projectorKeepAlive.unref?.();
+    }
+    enforceProjectorPresence();
     return;
   }
 
-  if (projectorFullscreenKeepAlive) {
-    clearInterval(projectorFullscreenKeepAlive);
-    projectorFullscreenKeepAlive = null;
+  if (projectorKeepAlive) {
+    clearInterval(projectorKeepAlive);
+    projectorKeepAlive = null;
   }
 }
 
-function createProjectorWindow(targetDisplayId = null) {
-  if (projectorWindow && !projectorWindow.isDestroyed()) {
-    if (targetDisplayId) {
-      const displays = screen.getAllDisplays();
-      const target = displays.find(d => d.id.toString() === targetDisplayId.toString());
-      if (target) {
-        projectorWindow.setFullScreen(false);
-        projectorWindow.setBounds(target.bounds);
-        projectorWindow.setFullScreen(true);
-      }
+// takeFocus is false for automatic re-placement, so it never steals focus.
+function createProjectorWindow(targetDisplayId = null, { takeFocus = true } = {}) {
+  if (targetDisplayId) preferredProjectorDisplayId = targetDisplayId;
+
+  const display = resolveProjectorDisplay(preferredProjectorDisplayId);
+  const pin = shouldPinOnDisplay(display);
+
+  // The window type cannot change after creation, so switching between
+  // pinned and unpinned means replacing the window.
+  if (hasProjectorWindow() && projectorPinned !== pin) {
+    const oldWindow = projectorWindow;
+    projectorWindow = null;
+    oldWindow.destroy();
+  }
+
+  if (hasProjectorWindow()) {
+    if (pin) {
+      pinProjectorWindow(display);
+    } else if (takeFocus) {
+      projectorWindow.show();
+      projectorWindow.focus();
     }
-    projectorWindow.show();
-    projectorWindow.focus();
-    updateProjectorFullscreenKeepAlive();
+    updateProjectorKeepAlive();
     broadcastProjectorStatus();
     return;
   }
 
-  const displays = screen.getAllDisplays();
-  let targetDisplay = null;
-  
-  if (targetDisplayId) {
-      targetDisplay = displays.find(d => d.id.toString() === targetDisplayId.toString());
-  }
-  
-  if (!targetDisplay) {
-      targetDisplay = displays.find((d) => d.bounds.x !== 0 || d.bounds.y !== 0) || displays[0];
-  }
+  const { bounds } = display;
+  const pinnedOptions = {
+    // A macOS panel can float over other apps' fullscreen Spaces.
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
+    show: false,
+    enableLargerThanScreen: true, // lets macOS cover the menu bar
+    hasShadow: false,
+    roundedCorners: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+  };
 
-  const bounds = targetDisplay.bounds;
-
-  projectorWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
-    frame: false,               
-    fullscreen: true,          
-    autoHideMenuBar: true,    
+    frame: false,
+    autoHideMenuBar: true,
     backgroundColor: '#000000',
     icon: appIconPath,
+    ...(pin ? pinnedOptions : { fullscreen: true }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -764,23 +842,37 @@ function createProjectorWindow(targetDisplayId = null) {
     },
   });
 
-  projectorWindow.loadFile('projector.html');
+  projectorWindow = win;
+  projectorPinned = pin;
+  projectorExpanded = true;
+  projectorPageVisible = true;
 
-   projectorWindow.once('ready-to-show', () => {
-    projectorWindow.setFullScreen(true);
-    updateProjectorFullscreenKeepAlive();
+  win.loadFile('projector.html');
+
+  win.once('ready-to-show', () => {
+    if (projectorWindow !== win) return;
+    if (pin) pinProjectorWindow(display);
+    else win.setFullScreen(true);
+    updateProjectorKeepAlive();
     broadcastProjectorStatus();
   });
 
-  projectorWindow.on('closed', () => {
+  win.on('closed', () => {
+    if (projectorWindow && projectorWindow !== win) return; // replaced
     projectorWindow = null;
-    updateProjectorFullscreenKeepAlive();
+    updateProjectorKeepAlive();
     broadcastProjectorStatus();
   });
 
   // Track if projector is moved between displays manually (if not in fullscreen)
-  projectorWindow.on('moved', broadcastProjectorStatus);
-  projectorWindow.on('resized', broadcastProjectorStatus);
+  win.on('moved', broadcastProjectorStatus);
+  win.on('resized', broadcastProjectorStatus);
+}
+
+// A monitor was plugged in, unplugged or rearranged.
+function handleDisplaysChanged() {
+  if (hasProjectorWindow()) createProjectorWindow(null, { takeFocus: false });
+  broadcastProjectorStatus();
 }
 
 app.whenReady().then(async () => {
@@ -793,9 +885,9 @@ app.whenReady().then(async () => {
   createProjectorWindow();
 
   // Listen for display changes (e.g. plugging in a monitor)
-  screen.on('display-added', broadcastProjectorStatus);
-  screen.on('display-removed', broadcastProjectorStatus);
-  screen.on('display-metrics-changed', broadcastProjectorStatus);
+  screen.on('display-added', handleDisplaysChanged);
+  screen.on('display-removed', handleDisplaysChanged);
+  screen.on('display-metrics-changed', handleDisplaysChanged);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -865,6 +957,7 @@ function getProjectorStatus() {
       displayName: "Disconnected",
       isExternal: false,
       isFullScreen: false,
+      onScreen: false,
       displays,
       allDisplays: displays
     };
@@ -878,7 +971,11 @@ function getProjectorStatus() {
     return {
       active: true,
       isExternal,
-      isFullScreen: projectorWindow.isFullScreen(),
+      isFullScreen: projectorPinned ? projectorExpanded : projectorWindow.isFullScreen(),
+      onScreen: projectorWindow.isVisible()
+        && !projectorWindow.isMinimized()
+        && projectorPageVisible
+        && (!projectorPinned || projectorExpanded),
       displayName: currentDisplayInfo?.label || currentDisplay.label || `Display ${currentDisplay.id}`,
       displayId: currentDisplay.id,
       displays,
@@ -900,8 +997,19 @@ function getProjectorStatus() {
 
 function broadcastProjectorStatus() {
   const status = getProjectorStatus();
+  lastProjectorStatusKey = JSON.stringify(status);
   broadcast('timer:projectorStatus', status);
 }
+
+function broadcastProjectorStatusIfChanged() {
+  if (JSON.stringify(getProjectorStatus()) !== lastProjectorStatusKey) broadcastProjectorStatus();
+}
+
+ipcMain.on('projector:visibility', (event, visible) => {
+  if (!hasProjectorWindow() || event.sender !== projectorWindow.webContents) return;
+  projectorPageVisible = Boolean(visible);
+  broadcastProjectorStatusIfChanged();
+});
 
 function requestSpeech(text) {
   const phrase = String(text || '').trim();
@@ -1061,7 +1169,7 @@ function startTimer(ms, wrapUpOverride = null, index = -1) {
   isRunning = true;
   isPaused = false;
   runTimerInterval();
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
   announcePlaylistItem(currentPlaylistIndex);
 }
 
@@ -1072,7 +1180,7 @@ function pauseTimer() {
   countdownEndsAt = null;
   overtimeStartedAt = null;
   clearInterval(timerInterval);
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
   broadcast('timer:update', getTimerState());
 }
 
@@ -1089,7 +1197,7 @@ function resumeTimer() {
     overtimeStartedAt = null;
   }
   runTimerInterval();
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
 }
 
 function resetTimer() {
@@ -1104,7 +1212,7 @@ function resetTimer() {
   countdownEndsAt = null;
   overtimeStartedAt = null;
   clearInterval(timerInterval);
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
   broadcast('timer:update', getTimerState());
 }
 
@@ -1129,7 +1237,7 @@ function seekTimer(ms) {
       overtimeStartedAt = null;
     }
   }
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
   broadcast('timer:update', getTimerState());
 }
 
@@ -1213,7 +1321,7 @@ ipcMain.handle('timer:controlProjector', (event, action, data) => {
   
   if (action === 'open') {
     createProjectorWindow(displayId);
-    updateProjectorFullscreenKeepAlive();
+    updateProjectorKeepAlive();
     return true;
   }
 
@@ -1230,21 +1338,21 @@ ipcMain.handle('timer:controlProjector', (event, action, data) => {
       projectorWindow.close();
       return true;
     case 'fullscreen':
-      const isFull = projectorWindow.isFullScreen();
-      projectorWindow.setFullScreen(!isFull);
-      updateProjectorFullscreenKeepAlive();
+      toggleProjectorFullscreen();
+      updateProjectorKeepAlive();
       broadcastProjectorStatus();
       return true;
     case 'reload':
       projectorWindow.reload();
       return true;
     case 'focus':
-      projectorWindow.focus();
+      bringProjectorToFront();
+      broadcastProjectorStatusIfChanged();
       return true;
     case 'setDisplay':
       if (displayId) {
           createProjectorWindow(displayId);
-          updateProjectorFullscreenKeepAlive();
+          updateProjectorKeepAlive();
           return true;
       }
       break;
