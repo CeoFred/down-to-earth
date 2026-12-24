@@ -4,7 +4,9 @@ const path = require('path');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const networkAddress = require('network-address');
+const os = require('os');
+const { listAddresses, pickAddress } = require('./network');
+const { createLoginSessions } = require('./login-sessions');
 const { spawn } = require('child_process');
 const { createNdiOutput } = require('./ndi');
 const { setupUpdates } = require('./updater');
@@ -49,15 +51,6 @@ let customTitle = "";
 let customNotes = "";
 let activeTunnelProcess = null;
 const remoteDevices = new Map();
-
-function getLocalIpAddress() {
-  try {
-    return networkAddress() || '127.0.0.1';
-  } catch (err) {
-    console.warn('Unable to detect local network address, falling back to localhost:', err.message);
-    return '127.0.0.1';
-  }
-}
 
 const mediaDir = path.join(app.getPath('userData'), 'media');
 const media = createMediaStore(mediaDir);
@@ -138,10 +131,13 @@ let config = {
     requirePinController: true,  // Whether remote controllers need PIN auth
     requirePinProjector: true,   // Whether remote projectors need PIN auth
     blockedDevices: [],
+    loginHours: 24,              // How long a device stays signed in after the PIN
+    networkAddress: "",          // Preferred address; empty picks automatically
     messages: [],                // Library of pre-written stage messages
     activeMessageId: null        // ID of the currently active message (if any)
   },
-  localUrl: "http://" + getLocalIpAddress() + ":8321"
+  localUrl: "",                                  // For other devices; empty when offline
+  hostUrl: "http://127.0.0.1:8321"               // For windows on this computer
 };
 
 function loadConfig() {
@@ -196,6 +192,7 @@ function applySettingsUpdate(settings = {}) {
   }
 
   const result = saveConfig();
+  if (Object.prototype.hasOwnProperty.call(settings, 'networkAddress')) refreshNetwork();
   broadcast('timer:configUpdate', config);
   // A paused timer sends no ticks, so push the new position now.
   if (itemMoved) broadcast('timer:update', getTimerState());
@@ -226,6 +223,7 @@ function blockDevice(socketId, deviceId) {
     config.settings.blockedDevices.push(deviceId);
   }
   const result = saveConfig();
+  logins.revokeDevice(deviceId);
   const target = io.sockets.sockets.get(socketId);
   if (target) {
     target.emit('auth:error', 'Access revoked by production director');
@@ -292,16 +290,40 @@ function getPinLockoutMs(ip) {
 
 /* ---------------- SERVER SETUP ---------------- */
 const preferredPort = 8321;
-const localIp = getLocalIpAddress();
-let activePort = preferredPort;
-let serverUrl = `http://${localIp}:${activePort}`;
+// Null while there is no network.
+let serverUrl = null;
 let serverStarted = false;
+let network = { addresses: [], address: null, reachable: false, checkedAt: null };
+const NETWORK_CHECK_MS = 5000;
 
-function updateServerUrl(port) {
-  activePort = port;
-  serverUrl = `http://${localIp}:${activePort}`;
-  config.localUrl = serverUrl;
+// Addresses change when Wi-Fi does, so links and QR codes follow.
+function refreshNetwork() {
+  const addresses = listAddresses(os.networkInterfaces());
+  const address = pickAddress(addresses, config.settings.networkAddress);
+  const url = address ? `http://${address}:${activePort}` : null;
+  const changed = url !== serverUrl;
+  serverUrl = url;
+  config.localUrl = url || '';
+  config.hostUrl = `http://127.0.0.1:${activePort}`;
+  if (changed) broadcast('timer:configUpdate', config);
+
+  const report = (reachable) => {
+    network = { addresses, address, reachable, checkedAt: Date.now() };
+    broadcast('timer:network', network);
+  };
+  if (!url || !serverStarted) return report(false);
+  // Confirms the server answers there; it cannot see a firewall in between.
+  http.get(`${url}/health`, { timeout: 2000 }, (response) => {
+    response.resume();
+    report(response.statusCode === 200);
+  }).on('timeout', function () {
+    this.destroy();
+  }).on('error', () => report(false));
 }
+
+const logins = createLoginSessions(path.join(app.getPath('userData'), 'logins.json'), {
+  getHours: () => config.settings.loginHours,
+});
 
 const expressApp = express();
 const server = http.createServer(expressApp);
@@ -313,6 +335,8 @@ server.on('error', (err) => {
 });
 const controllerOutPath = path.join(__dirname, 'controller', 'controller', 'out');
 const hasControllerBuild = fs.existsSync(path.join(controllerOutPath, 'index.html'));
+
+expressApp.get('/health', (request, response) => response.send('ok'));
 
 // Uploaded backgrounds and sounds
 expressApp.post('/media', media.upload);
@@ -422,7 +446,7 @@ io.on('connection', (socket) => {
       socket.emit('timer:controlResult', { action, success });
     });
 
-  socket.on('register', ({ pin, deviceId, userAgent, clientType }) => {
+  socket.on('register', ({ pin, token, deviceId, userAgent, clientType }) => {
     // 1. Mandatory Identity Update (Even for blocked devices)
     const dev = remoteDevices.get(socket.id);
     if (dev) {
@@ -445,27 +469,32 @@ io.on('connection', (socket) => {
       : config.settings.requirePinProjector;
 
     const ip = socket.handshake.address;
-    const lockoutMs = pinRequired ? getPinLockoutMs(ip) : 0;
-    const isSuccess = !lockoutMs && (!pinRequired || pin === config.settings.securityPin);
+    // A device that already entered the PIN shows its token instead.
+    const remembered = Boolean(token) && logins.verify(token, deviceId, role);
+    const lockoutMs = pinRequired && !remembered ? getPinLockoutMs(ip) : 0;
+    const isSuccess = !pinRequired || remembered || (!lockoutMs && pin === config.settings.securityPin);
     if (pinRequired && !lockoutMs && !isSuccess && pin) {
       pinFailures.push({ ip, at: Date.now() });
     }
 
     if (isSuccess) {
       socket.data.role = role;
-      socket.emit('registered', { success: true });
+      const issued = pinRequired && !remembered ? logins.issue(deviceId, role) : undefined;
+      socket.emit('registered', { success: true, token: issued });
       if (role === 'controller') {
         socket.join(CONTROLLER_ROOM);
         // State fetched before login had no PIN, so send the full config now.
         socket.emit('timer:configUpdate', config);
+        socket.emit('timer:network', network);
       } else {
         socket.leave(CONTROLLER_ROOM);
       }
     } else {
       const minutes = Math.ceil(lockoutMs / 60000);
+      // An old login is not a wrong PIN, so it just asks again.
       const error = lockoutMs
         ? `Too many wrong PIN attempts. Try again in ${minutes} min.`
-        : 'Invalid PIN';
+        : pin ? 'Invalid PIN' : '';
       socket.emit('registered', { success: false, error });
     }
 
@@ -585,6 +614,7 @@ io.on('connection', (socket) => {
   });
 
   const controls = {
+    'timer:signOutAll': () => signOutRemotes('Signed out. Enter the PIN again.'),
     'timer:flash': getAttention,
     'timer:stopFlash': stopAttention,
     'timer:skipTransition': () => timer.skipTransition(),
@@ -684,9 +714,11 @@ async function startRemoteServer() {
   for (let port = preferredPort; port <= maxFallbackPort; port += 1) {
     try {
       const listeningPort = await listenOnPort(port);
-      updateServerUrl(listeningPort);
+      activePort = listeningPort;
       serverStarted = true;
-      console.log(`Remote control server running at ${serverUrl}`);
+      refreshNetwork();
+      setInterval(refreshNetwork, NETWORK_CHECK_MS);
+      console.log(`Remote control server running at ${serverUrl || config.hostUrl}`);
       console.log(`-------------------------------------------`);
       console.log(`SECURITY PIN: ${config.settings.securityPin}`);
       console.log(`-------------------------------------------`);
@@ -720,14 +752,15 @@ function createMainWindow() {
   });
 
   if (serverStarted && hasControllerBuild) {
-    mainWindow.loadURL(serverUrl);
+    // Loopback works whatever the network is doing.
+    mainWindow.loadURL(config.hostUrl);
   } else {
     mainWindow.loadFile('renderer.html');
   }
 
   // Send server info to local renderer when ready
   mainWindow.webContents.on('did-finish-load', () => {
-    mainWindow.webContents.send('server:info', { url: serverUrl });
+    mainWindow.webContents.send('server:info', { url: serverUrl || config.hostUrl });
   });
 
     mainWindow.on('closed', () => {
@@ -998,6 +1031,8 @@ function broadcast(channel, data) {
   } else if (channel === 'timer:projectorStatus') {
     // Broadcast hardware status to all remote controllers
     io.emit('timer:projectorStatus', data);
+  } else if (channel === 'timer:network') {
+    io.to(CONTROLLER_ROOM).emit('timer:network', data);
   } else if (channel === 'timer:ndiStatus') {
     io.emit('timer:ndiStatus', data);
   }
@@ -1101,26 +1136,29 @@ function announcePlaylistItem(index) {
   requestSpeech(itemTitle);
 }
 
+// The sockets stay connected, so the device can enter the PIN again straight away.
+function signOutRemotes(message) {
+  logins.revokeAll();
+  io.sockets.sockets.forEach((socket) => {
+    const role = socket.data.role;
+    const pinRequired = role === 'controller' ? config.settings.requirePinController : config.settings.requirePinProjector;
+    if (!role || !pinRequired) return;
+    socket.data.role = null;
+    socket.leave(CONTROLLER_ROOM);
+    const device = remoteDevices.get(socket.id);
+    if (device) device.isAuthenticated = false;
+    socket.emit('auth:error', message);
+  });
+  broadcastDevices();
+}
+
 function refreshSecurityPin() {
   const newPin = Math.floor(1000 + Math.random() * 9000).toString();
   config.settings.securityPin = newPin;
   pinFailures = [];
   saveConfig();
 
-  io.sockets.sockets.forEach((socket) => {
-    const dev = remoteDevices.get(socket.id);
-    if (!dev) return;
-
-    const pinRequired = socket.data.role === 'controller'
-      ? config.settings.requirePinController
-      : config.settings.requirePinProjector;
-
-    if (pinRequired) {
-      socket.emit('auth:error', 'Security code has been refreshed. Please re-authenticate.');
-      socket.disconnect(true);
-      remoteDevices.delete(socket.id);
-    }
-  });
+  signOutRemotes('Security code has been refreshed. Please re-authenticate.');
 
   broadcast('timer:configUpdate', config);
   broadcastDevices();
@@ -1139,6 +1177,7 @@ function getTimerState(extra = {}) {
     customNotes,
     currentTitle: getRunningItemTitle(),
     attention: activeAttention,
+    network,
     ...extra
   };
 }
@@ -1210,6 +1249,10 @@ function stopAttention() {
 
 Object.entries(mediaActions).forEach(([channel, run]) => {
   ipcMain.handle(channel, (event, payload) => run(payload));
+});
+ipcMain.handle('timer:signOutAll', () => signOutRemotes('Signed out. Enter the PIN again.'));
+ipcMain.handle('app:openExternal', (event, url) => {
+  if (/^https?:\/\//i.test(String(url))) return shell.openExternal(url);
 });
 ipcMain.handle('timer:flash', (event, options) => getAttention(options));
 ipcMain.handle('timer:stopFlash', () => stopAttention());

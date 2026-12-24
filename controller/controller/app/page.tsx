@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import QRCode from "qrcode"
 import {
   ArrowClockwise,
   ArrowsClockwise,
@@ -59,6 +58,7 @@ import { AlarmSettings } from "@/components/alarm-settings"
 import { Attention, defaultAttention, type AttentionFavorite, type AttentionOptions } from "@/components/attention"
 import { BackgroundSettings, defaultBackground, type Background } from "@/components/background-settings"
 import { CommitInput } from "@/components/commit-input"
+import { ConnectLinks, type NetworkStatus } from "@/components/connect"
 import { DelayPicker } from "@/components/delay-picker"
 import { DurationInput } from "@/components/duration-input"
 import { TextSize, type Size } from "@/components/text-size"
@@ -146,6 +146,7 @@ type ProjectorStatus = {
 type AppConfig = {
   customPresets?: Preset[]
   localUrl?: string
+  hostUrl?: string
   tunnelUrl?: string | null
   settings: {
     autoAdvance: boolean
@@ -172,6 +173,8 @@ type AppConfig = {
     requirePinController?: boolean
     playlists?: PlaylistItem[]
     requirePinProjector?: boolean
+    loginHours?: number
+    networkAddress?: string
     blockedDevices?: string[]
     messages?: StageMessage[]
     activeMessageId?: string | null
@@ -193,6 +196,7 @@ type TimerState = {
   attention?: AttentionOptions | null
   startsInMs?: number
   showEnded?: boolean
+  network?: NetworkStatus
   isOvertime: boolean
   overtimeMs: number
   customTitle?: string
@@ -248,6 +252,9 @@ type TimerApi = MediaApi & {
   onNdiStatus?: (cb: (status: NdiStatus) => void) => void
   controlProjector?: (action: string, data?: Record<string, unknown>) => unknown
   register?: (pin: string) => unknown
+  onNetwork?: (cb: (network: NetworkStatus) => void) => void
+  signOutAll?: () => unknown
+  openExternal?: (url: string) => unknown
   copyText?: (text: string) => Promise<unknown>
 }
 
@@ -435,6 +442,11 @@ function createRemoteTimerApi(): TimerApi | undefined {
     return next
   }
 
+  const SESSION_KEY = "controller_session"
+  const register = (proof: { pin?: string; token?: string }) =>
+    socket.emit("register", { ...proof, clientType: "controller", deviceId: getDeviceId(), userAgent: navigator.userAgent })
+  const resume = () => register({ token: window.localStorage.getItem(SESSION_KEY) || undefined })
+
   socket.on("connect", () => {
     socket.emit("timer:identify", { deviceId: getDeviceId(), userAgent: navigator.userAgent })
     socket.emit("timer:getState", (state: TimerState) => {
@@ -448,32 +460,26 @@ function createRemoteTimerApi(): TimerApi | undefined {
         return
       }
 
-      const savedPin = window.sessionStorage.getItem("production_pin")
-      if (savedPin) {
-        socket.emit("register", {
-          pin: savedPin,
-          clientType: "controller",
-          deviceId: getDeviceId(),
-          userAgent: navigator.userAgent,
-        })
-        return
-      }
+      if (window.localStorage.getItem(SESSION_KEY)) return resume()
 
       window.dispatchEvent(new CustomEvent("timer:authRequired"))
     })
   })
 
-  socket.on("registered", ({ success, error }: { success?: boolean; error?: string }) => {
+  socket.on("registered", ({ success, error, token }: { success?: boolean; error?: string; token?: string }) => {
     if (success) {
+      if (token) window.localStorage.setItem(SESSION_KEY, token)
       window.dispatchEvent(new CustomEvent("timer:authSuccess"))
     } else {
-      window.sessionStorage.removeItem("production_pin")
-      window.dispatchEvent(new CustomEvent("timer:authRequired", { detail: error || "Invalid PIN" }))
+      window.localStorage.removeItem(SESSION_KEY)
+      window.dispatchEvent(new CustomEvent("timer:authRequired", { detail: error }))
     }
   })
 
   socket.on("auth:error", (message: string) => {
-    window.sessionStorage.removeItem("production_pin")
+    // A request can beat the login after a reconnect, so try the saved one first.
+    if (message === "Authentication required" && window.localStorage.getItem(SESSION_KEY)) return resume()
+    window.localStorage.removeItem(SESSION_KEY)
     window.dispatchEvent(new CustomEvent("timer:authRequired", { detail: message }))
   })
 
@@ -534,15 +540,9 @@ function createRemoteTimerApi(): TimerApi | undefined {
     onSpeak: (cb) => socket.on("timer:speak", cb as never),
     onNdiStatus: (cb) => socket.on("timer:ndiStatus", cb as never),
     controlProjector: (action, data) => socket.emit("timer:controlProjector", action, data),
-    register: (pin) => {
-      window.sessionStorage.setItem("production_pin", pin)
-      socket.emit("register", {
-        pin,
-        clientType: "controller",
-        deviceId: getDeviceId(),
-        userAgent: navigator.userAgent,
-      })
-    },
+    register: (pin) => register({ pin }),
+    onNetwork: (cb) => socket.on("timer:network", cb as never),
+    signOutAll: () => socket.emit("timer:signOutAll"),
   }
 }
 
@@ -601,11 +601,11 @@ export default function Page() {
   const [projectorStatus, setProjectorStatus] = useState<ProjectorStatus>({ active: false, displays: [] })
   const [ndiStatus, setNdiStatus] = useState<NdiStatus | null>(null)
   const [muted, setMuted] = useState(false)
+  const [network, setNetwork] = useState<NetworkStatus>()
   const [lostConnection, setLostConnection] = useState(false)
   const [attentionActive, setAttentionActive] = useState(false)
   const attentionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const notificationPrefs = useToastState()
-  const [qrDataUrl, setQrDataUrl] = useState("")
   const [authRequired, setAuthRequired] = useState(false)
   const [authError, setAuthError] = useState("")
   const [pinDraft, setPinDraft] = useState("")
@@ -719,6 +719,7 @@ export default function Page() {
       bridge.onConnection?.((connected) => setLostConnection(!connected))
       bridge.onProjectorStatus?.(setProjectorStatus)
       bridge.onFlash?.(trackAttention)
+      bridge.onNetwork?.(setNetwork)
       bridge.onSpeak?.(speak)
       bridge.onNdiStatus?.(setNdiStatus)
       bridge.onFinished?.(() => {
@@ -728,6 +729,7 @@ export default function Page() {
       })
       bridge.getState().then((nextState) => {
         trackAttention(nextState.attention)
+        setNetwork(nextState.network)
         if (cancelled) return
         setState(nextState)
         if (nextState.projectorStatus) setProjectorStatus(nextState.projectorStatus)
@@ -786,29 +788,11 @@ export default function Page() {
   const presets = config.customPresets || []
   const messages = config.settings.messages || []
   const activePlaylistIndex = state.currentPlaylistIndex ?? -1
-  const localControllerUrl =
-    config.localUrl || (typeof window !== "undefined" ? `${window.location.origin}` : "http://localhost:8321")
-  const localProjectorUrl = `${localControllerUrl.replace(/\/$/, "")}/projector`
-  const qrTargetUrl = config.tunnelUrl ? `${config.tunnelUrl.replace(/\/$/, "")}/projector` : localProjectorUrl
+  const linkBase = config.tunnelUrl || config.localUrl || ""
   const projectorDisplays = projectorStatus.displays?.length
     ? projectorStatus.displays
     : projectorStatus.allDisplays || []
   const selectedProjectorDisplayId = projectorStatus.displayId ?? projectorDisplays[0]?.id
-
-  useEffect(() => {
-    let cancelled = false
-    QRCode.toDataURL(qrTargetUrl, {
-      errorCorrectionLevel: "M",
-      margin: 2,
-      width: 220,
-      color: { dark: "#111111", light: "#ffffff" },
-    }).then((url) => {
-      if (!cancelled) setQrDataUrl(url)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [qrTargetUrl])
 
   useEffect(() => {
     const requireAuth = (event: CustomEvent<string | undefined>) => {
@@ -1074,7 +1058,7 @@ export default function Page() {
             <TabsTrigger value="playlist">Playlist</TabsTrigger>
             <TabsTrigger value="messages">Messages</TabsTrigger>
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
-            <TabsTrigger value="output">Output</TabsTrigger>
+            <TabsTrigger value="connect">Connect</TabsTrigger>
             <TabsTrigger value="settings">Settings</TabsTrigger>
           </TabsList>
 
@@ -1508,48 +1492,25 @@ export default function Page() {
             </div>
           </TabsContent>
 
-          <TabsContent value="output">
-            <div className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
+          <TabsContent value="connect">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <ConnectLinks
+                baseUrl={linkBase}
+                isPublic={Boolean(config.tunnelUrl)}
+                network={network}
+                pin={config.settings.securityPin}
+                preferred={config.settings.networkAddress || ""}
+                onPrefer={(networkAddress) => changeSettings({ networkAddress }, "Network")}
+                onCopy={copyText}
+                onOpen={(url) => (api?.openExternal ? api.openExternal(url) : window.open(url, "_blank", "noopener"))}
+              />
+
               <Card>
                 <CardHeader>
-                  <CardTitle>Links & Security</CardTitle>
-                  <CardDescription>Share local or tunnel access and manage remote unlock behavior.</CardDescription>
+                  <CardTitle>Access</CardTitle>
+                  <CardDescription>Who can get in from another device.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-4">
-                  <Field label="Controller URL">
-                    <div className="flex gap-2">
-                      <Input readOnly value={localControllerUrl} />
-                      <Button variant="outline" size="icon" onClick={() => copyText(localControllerUrl, "Controller URL")}>
-                        <Copy />
-                      </Button>
-                    </div>
-                  </Field>
-                  <Field label="Projector URL">
-                    <div className="flex gap-2">
-                      <Input readOnly value={localProjectorUrl} />
-                      <Button variant="outline" size="icon" onClick={() => copyText(localProjectorUrl, "Projector URL")}>
-                        <Copy />
-                      </Button>
-                    </div>
-                  </Field>
-                  <div className="grid gap-3 rounded-lg border bg-muted/25 p-3 sm:grid-cols-[auto_1fr] sm:items-center">
-                    <div className="flex size-40 items-center justify-center rounded-md bg-white p-2">
-                      {qrDataUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={qrDataUrl} alt="Projector QR code" className="size-full" />
-                      ) : (
-                        <div className="text-xs text-muted-foreground">QR</div>
-                      )}
-                    </div>
-                    <div className="grid gap-2">
-                      <div className="text-sm font-medium">Projector QR</div>
-                      <div className="break-all text-xs text-muted-foreground">{qrTargetUrl}</div>
-                      <Button variant="secondary" onClick={() => copyText(qrTargetUrl, "QR URL")}>
-                        <Copy />
-                        Copy QR URL
-                      </Button>
-                    </div>
-                  </div>
                   <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
                     <div className="flex items-center justify-between">
                       <div>
@@ -1579,6 +1540,33 @@ export default function Page() {
                       checked={config.settings.requirePinProjector !== false}
                       onCheckedChange={(checked) => changeSettings({ requirePinProjector: checked }, "PIN setting")}
                     />
+                    <Field label="Stay signed in after entering the PIN">
+                      <Select
+                        value={String(config.settings.loginHours ?? 24)}
+                        onValueChange={(value) => changeSettings({ loginHours: Number(value) }, "Login time")}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="1">1 hour</SelectItem>
+                          <SelectItem value="8">8 hours</SelectItem>
+                          <SelectItem value="24">1 day</SelectItem>
+                          <SelectItem value="168">7 days</SelectItem>
+                          <SelectItem value="720">30 days</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Button
+                      variant="outline"
+                      onClick={async () => {
+                        if (!window.confirm("Sign out every remote device?")) return
+                        await api?.signOutAll?.()
+                        notify("success", "All devices signed out", "signout")
+                      }}
+                    >
+                      Sign out all devices
+                    </Button>
                   </div>
                   <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
                     <div className="flex items-center justify-between gap-3">
@@ -1624,6 +1612,77 @@ export default function Page() {
 
               <Card>
                 <CardHeader>
+                  <CardTitle>Projector and NDI</CardTitle>
+                  <CardDescription>The projector window on this computer.</CardDescription>
+                  <CardAction>
+                    <Badge variant={projectorStatus.active ? "default" : "secondary"}>
+                      {projectorStatus.active ? "Online" : "Offline"}
+                    </Badge>
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                  <Field label="Display">
+                    <Select
+                      value={String(selectedProjectorDisplayId ?? 0)}
+                      onValueChange={(value) => api?.controlProjector?.("setDisplay", { displayId: Number(value) })}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {projectorDisplays.map((display, index) => (
+                          <SelectItem key={display.id} value={String(display.id)}>
+                            {displayOptionLabel(display, index, projectorStatus.displayId)}
+                          </SelectItem>
+                        ))}
+                        {projectorDisplays.length === 0 && <SelectItem value="0">Default display</SelectItem>}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      onClick={() =>
+                        projectorStatus.active
+                          ? api?.controlProjector?.("close")
+                          : api?.controlProjector?.("open", { displayId: selectedProjectorDisplayId })
+                      }
+                    >
+                      <Power />
+                      {projectorStatus.active ? "Close" : "Open"}
+                    </Button>
+                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("fullscreen")}>
+                      Fullscreen
+                    </Button>
+                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("reload")}>
+                      Reload
+                    </Button>
+                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("focus")}>
+                      Bring to front
+                    </Button>
+                  </div>
+                  <Separator />
+                  <VisibilityRow
+                    label="NDI® output"
+                    icon={<Broadcast className="size-4" />}
+                    checked={Boolean(config.settings.ndiEnabled)}
+                    onCheckedChange={(checked) => changeSettings({ ndiEnabled: checked }, "NDI output")}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {ndiStatus?.error
+                      ? `NDI failed: ${ndiStatus.error}`
+                      : ndiStatus?.sending
+                        ? `Sending as "${ndiStatus.sourceName}" at 1080p30. Receivers connected: ${ndiStatus.receivers}.`
+                        : "Sends the projector picture (no audio) over your local network."}{" "}
+                    NDI® is a registered trademark of Vizrt NDI AB.{" "}
+                    <a className="underline" href="https://ndi.video" target="_blank" rel="noreferrer">
+                      ndi.video
+                    </a>
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card className="lg:col-span-2">
+                <CardHeader>
                   <CardTitle>Remote Devices</CardTitle>
                   <CardDescription>Monitor connected phones, tablets, browsers, and projector clients.</CardDescription>
                   <CardAction>
@@ -1631,7 +1690,7 @@ export default function Page() {
                   </CardAction>
                 </CardHeader>
                 <CardContent>
-                  <ScrollArea className="h-[420px] pr-3">
+                  <ScrollArea className="h-72 pr-3">
                     <div className="grid gap-2">
                       {devices.length === 0 ? (
                         <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
@@ -1734,73 +1793,10 @@ export default function Page() {
 
               <Card>
                 <CardHeader>
-                  <CardTitle>Stage Display</CardTitle>
-                  <CardDescription>Projector window controls and shared visibility.</CardDescription>
-                  <CardAction>
-                    <Badge variant={projectorStatus.active ? "default" : "secondary"}>
-                      {projectorStatus.active ? "Online" : "Offline"}
-                    </Badge>
-                  </CardAction>
+                  <CardTitle>What is on screen</CardTitle>
+                  <CardDescription>What the projector shows, and its warnings.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-4">
-                  <Field label="Display">
-                    <Select
-                      value={String(selectedProjectorDisplayId ?? 0)}
-                      onValueChange={(value) => api?.controlProjector?.("setDisplay", { displayId: Number(value) })}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {projectorDisplays.map((display, index) => (
-                          <SelectItem key={display.id} value={String(display.id)}>
-                            {displayOptionLabel(display, index, projectorStatus.displayId)}
-                          </SelectItem>
-                        ))}
-                        {projectorDisplays.length === 0 && <SelectItem value="0">Default display</SelectItem>}
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      onClick={() =>
-                        projectorStatus.active
-                          ? api?.controlProjector?.("close")
-                          : api?.controlProjector?.("open", { displayId: selectedProjectorDisplayId })
-                      }
-                    >
-                      <Power />
-                      {projectorStatus.active ? "Close" : "Open"}
-                    </Button>
-                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("fullscreen")}>
-                      Fullscreen
-                    </Button>
-                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("reload")}>
-                      Reload
-                    </Button>
-                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("focus")}>
-                      Bring to front
-                    </Button>
-                  </div>
-                  <Separator />
-                  <VisibilityRow
-                    label="NDI® output"
-                    icon={<Broadcast className="size-4" />}
-                    checked={Boolean(config.settings.ndiEnabled)}
-                    onCheckedChange={(checked) => changeSettings({ ndiEnabled: checked }, "NDI output")}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {ndiStatus?.error
-                      ? `NDI failed: ${ndiStatus.error}`
-                      : ndiStatus?.sending
-                        ? `Sending as "${ndiStatus.sourceName}" at 1080p30. Receivers connected: ${ndiStatus.receivers}.`
-                        : "Sends the projector picture (no audio) over your local network."}{" "}
-                    NDI® is a registered trademark of Vizrt NDI AB.{" "}
-                    <a className="underline" href="https://ndi.video" target="_blank" rel="noreferrer">
-                      ndi.video
-                    </a>
-                  </p>
-                  <Separator />
                   <div className="grid gap-2">
                     <VisibilityRow
                       label="Timer"

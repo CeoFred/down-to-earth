@@ -164,6 +164,7 @@ Three themes (Cinematic, Bold, Minimal), a Preview button, and a reduced-motion 
 - After a correct PIN the device gets a random token, not the PIN, and unlocks itself on refresh.
 - Choose how long: 1 hour, 8 hours, 1 day (default), 7 days, 30 days.
 - Refreshing the PIN, blocking a device or "Sign out all devices" ends it.
+- The app window loads from `127.0.0.1`, so it keeps working when the network changes.
 
 ### Phase 7: Responsive projector
 - One layout engine that sizes every element against the screen box, replacing the fixed `vw` and pixel minimums.

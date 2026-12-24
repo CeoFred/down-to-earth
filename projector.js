@@ -46,12 +46,24 @@ window.addEventListener('DOMContentLoaded', async () => {
       onTitle: (cb) => socket.on('timer:title', cb),
       onNotes: (cb) => socket.on('timer:notes', cb),
       onConfigUpdate: (cb) => socket.on('timer:configUpdate', cb),
-      submitPin: (pin) => socket.emit('register', { pin, clientType: 'projector', deviceId: getDeviceId(), userAgent: navigator.userAgent }),
-      onAuth: (cb) => socket.on('registered', (res) => cb(res.success)),
+      submitPin: (pin) => register({ pin }),
+      onAuth: (cb) => socket.on('registered', (res) => {
+        // Kept so a refresh does not ask for the PIN again.
+        if (res.token) localStorage.setItem('projector_session', res.token);
+        else if (!res.success) localStorage.removeItem('projector_session');
+        cb(res.success);
+      }),
       onFlash: (cb) => socket.on('timer:flash', cb),
       onFinished: (cb) => socket.on('timer:finished', cb),
       onPreviewTransition: (cb) => socket.on('timer:previewTransition', cb)
     };
+
+    const register = (proof) =>
+      socket.emit('register', { ...proof, clientType: 'projector', deviceId: getDeviceId(), userAgent: navigator.userAgent });
+    socket.on('auth:error', () => {
+      localStorage.removeItem('projector_session');
+      document.getElementById('remoteAuthOverlay').style.display = 'flex';
+    });
 
     const overlay = document.getElementById('remoteAuthOverlay');
     const pinInput = document.getElementById('remotePinInput');
@@ -83,7 +95,9 @@ window.addEventListener('DOMContentLoaded', async () => {
       const pinRequired = state?.config?.settings?.requirePinProjector !== false;
       if (!pinRequired) {
         // Auto-authenticate — no PIN needed
-        socket.emit('register', { pin: '', clientType: 'projector', deviceId: getDeviceId(), userAgent: navigator.userAgent });
+        register({ pin: '' });
+      } else if (localStorage.getItem('projector_session')) {
+        register({ token: localStorage.getItem('projector_session') });
       } else {
         // Show PIN overlay
         if (overlay) overlay.style.display = 'flex';
@@ -136,7 +150,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     const backdrop = createBackdrop();
     // The projector window is a local file, so uploads come from the host's address.
     const mediaBase = () =>
-      location.protocol === 'file:' ? new URL((window.lastConfig || state.config).localUrl).origin : '';
+      location.protocol === 'file:' ? (window.lastConfig || state.config).hostUrl : '';
 
     // Sounds on this screen, when the alarm is set to play here.
     const soundButton = document.getElementById('enable-sound');
