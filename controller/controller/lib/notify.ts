@@ -1,7 +1,8 @@
 // On-screen notifications. Where they appear and how big is a per-device choice.
 
 export type ToastKind = "success" | "warning" | "error"
-export type Toast = { id: number; key: string; kind: ToastKind; message: string }
+export type ToastAction = { label: string; run: () => void }
+export type Toast = { id: number; key: string; kind: ToastKind; message: string; action?: ToastAction }
 export type ToastPosition = "top-left" | "top" | "top-right" | "bottom-left" | "bottom" | "bottom-right"
 export type ToastSize = "normal" | "large" | "extra-large"
 export type ToastState = { toasts: Toast[]; position: ToastPosition; size: ToastSize }
@@ -11,6 +12,8 @@ const PREFS_KEY = "notification_prefs"
 const LIFETIME_MS: Record<ToastKind, number | null> = { success: 3000, warning: 6000, error: null }
 // Typing saves on every key, so wait for a pause before confirming.
 const SAVED_DELAY_MS = 600
+// Long enough to read it and reach for Undo.
+const ACTION_LIFETIME_MS = 8000
 
 export const initialToastState: ToastState = { toasts: [], position: "top-right", size: "large" }
 
@@ -41,11 +44,11 @@ export function dismissToast(id: number) {
 }
 
 // A toast replaces an earlier one with the same key.
-export function notify(kind: ToastKind, message: string, key = message) {
+export function notify(kind: ToastKind, message: string, key = message, action?: ToastAction) {
   state.toasts.filter((toast) => toast.key === key).forEach((toast) => dismissToast(toast.id))
   const id = nextId++
-  publish({ toasts: [...state.toasts, { id, key, kind, message }].slice(-4) })
-  const lifetime = LIFETIME_MS[kind]
+  publish({ toasts: [...state.toasts, { id, key, kind, message, action }].slice(-4) })
+  const lifetime = action ? ACTION_LIFETIME_MS : LIFETIME_MS[kind]
   if (lifetime) expiry.set(id, setTimeout(() => dismissToast(id), lifetime))
 }
 

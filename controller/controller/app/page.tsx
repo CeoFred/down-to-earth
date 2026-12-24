@@ -7,12 +7,9 @@ import {
   ArrowsClockwise,
   BellRinging,
   Broadcast,
-  CaretLeft,
-  CaretRight,
   Clock,
   Copy,
   DeviceMobile,
-  Eraser,
   Eye,
   EyeSlash,
   FloppyDisk,
@@ -61,6 +58,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { CommitInput } from "@/components/commit-input"
 import { DelayPicker } from "@/components/delay-picker"
 import { DurationInput } from "@/components/duration-input"
+import { Playlist, type PlaylistItem } from "@/components/playlist"
 import { Toaster, useToastState } from "@/components/toaster"
 import { UpdateBanner, UpdateCard } from "@/components/updates"
 import { playAlarm, stopAlarm, unlockAudio } from "@/lib/alarm"
@@ -90,17 +88,6 @@ type Visibility = {
   showClock: boolean
   showTitle: boolean
   showNotes: boolean
-}
-
-type PlaylistItem = {
-  title: string
-  notes?: string
-  delaySec?: number
-  hours?: number
-  minutes: number
-  seconds: number
-  yellowSec?: number
-  redSec?: number
 }
 
 type Preset = {
@@ -332,10 +319,6 @@ const defaultConfig: AppConfig = {
       focusedItem: "timer",
     },
   },
-}
-
-function clampNumber(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value))
 }
 
 function parseNumber(value: string | number | undefined, fallback = 0) {
@@ -594,13 +577,6 @@ export default function Page() {
   const [appearance, setAppearance] = useState<Appearance>(defaultAppearance)
   const [visibility, setVisibility] = useState<Visibility>(defaultVisibility)
   const [connection, setConnection] = useState("Connecting")
-  const [playlistDraft, setPlaylistDraft] = useState<PlaylistItem>({
-    title: "",
-    notes: "",
-    minutes: 10,
-    seconds: 0,
-  })
-  const [playlistDialogOpen, setPlaylistDialogOpen] = useState(false)
   const [devices, setDevices] = useState<RemoteDevice[]>([])
   const [projectorStatus, setProjectorStatus] = useState<ProjectorStatus>({ active: false, displays: [] })
   const [ndiStatus, setNdiStatus] = useState<NdiStatus | null>(null)
@@ -898,51 +874,8 @@ export default function Page() {
   }
 
   const savePlaylist = (next: PlaylistItem[]) => {
-    confirmSave("Playlist", api?.saveSettings({ playlists: next }))
     setConfig((current) => ({ ...current, settings: { ...current.settings, playlists: next } }))
-  }
-
-  const addPlaylistItem = () => {
-    const nextItem = {
-      ...playlistDraft,
-      title: playlistDraft.title.trim() || "Untitled timer",
-    }
-    savePlaylist([...playlist, nextItem])
-    setPlaylistDraft({ title: "", notes: "", minutes: 10, seconds: 0 })
-    setPlaylistDialogOpen(false)
-  }
-
-  const updatePlaylistItem = (index: number, patch: Partial<PlaylistItem>) => {
-    const next = playlist.map((item, itemIndex) => {
-      if (itemIndex !== index) return item
-      return { ...item, ...patch }
-    })
-    savePlaylist(next)
-    if (index === activePlaylistIndex && patch.title !== undefined) api?.setTitle(patch.title || "")
-  }
-
-  const removePlaylistItem = (index: number) => {
-    savePlaylist(playlist.filter((_, itemIndex) => itemIndex !== index))
-    if (index === activePlaylistIndex) api?.reset()
-  }
-
-  const runNextPlaylistItem = () => {
-    if (!playlist.length) return
-    const nextIndex = clampNumber(activePlaylistIndex + 1, 0, playlist.length - 1)
-    runPlaylistItem(playlist[nextIndex], nextIndex)
-  }
-
-  const runPreviousPlaylistItem = () => {
-    if (!playlist.length) return
-    const nextIndex = clampNumber(activePlaylistIndex - 1, 0, playlist.length - 1)
-    runPlaylistItem(playlist[nextIndex], nextIndex)
-  }
-
-  const clearPlaylist = () => {
-    if (!window.confirm("Clear the entire playlist lineup?")) return
-    api?.reset()
-    api?.setNotes("")
-    savePlaylist([])
+    return api?.saveSettings({ playlists: next })
   }
 
   const applyPreset = (preset: Preset) => {
@@ -1224,7 +1157,7 @@ export default function Page() {
                         </div>
                       ) : (
                         playlist.map((item, index) => (
-                          <div key={`${item.title}-${index}`} className="rounded-lg border bg-background/40 p-3">
+                          <div key={item.id ?? index} className="rounded-lg border bg-background/40 p-3">
                             <div className="flex items-center justify-between gap-3">
                               <div className="min-w-0">
                                 <div className="truncate font-medium">{item.title || "Untitled"}</div>
@@ -1252,98 +1185,25 @@ export default function Page() {
           </TabsContent>
 
           <TabsContent value="playlist">
-            <div className="grid gap-4">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Playlist Builder</CardTitle>
-                  <CardDescription>Build the show lineup, edit durations inline, and run items without leaving the tab.</CardDescription>
-                  <CardAction>
-                    <Button onClick={() => setPlaylistDialogOpen(true)}>
-                      <Plus />
-                      Add Timer
-                    </Button>
-                  </CardAction>
-                </CardHeader>
-                <CardContent className="grid gap-3">
-                  {playlist.length === 0 ? (
-                    <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-                      No playlist items yet. Add timers for each show segment.
-                    </div>
-                  ) : (
-                    <div className="grid gap-2">
-                      {playlist.map((item, index) => {
-                        const isActive = index === activePlaylistIndex
-                        return (
-                          <div
-                            key={index}
-                            className={`grid gap-3 rounded-lg border p-3 ${isActive ? "border-primary bg-primary/5" : "bg-background/40"}`}
-                          >
-                            <div className="grid gap-3 lg:grid-cols-[1fr_260px_auto] lg:items-start">
-                              <Field label={`Item ${index + 1}`}>
-                                <Input
-                                  value={item.title}
-                                  onChange={(event) => updatePlaylistItem(index, { title: event.target.value })}
-                                />
-                              </Field>
-                              <DurationInput
-                                value={itemSeconds(item)}
-                                onChange={(total) => updatePlaylistItem(index, splitDuration(total))}
-                              />
-                              <div className="flex gap-2">
-                                <Button variant={isActive ? "default" : "outline"} onClick={() => runPlaylistItem(item, index)}>
-                                  <Play />
-                                  Run
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => removePlaylistItem(index)}
-                                  title="Remove item"
-                                >
-                                  <Trash />
-                                </Button>
-                              </div>
-                            </div>
-                            <Textarea
-                              className="min-h-20 resize-none"
-                              value={item.notes || ""}
-                              placeholder="Production cues for this item..."
-                              onChange={(event) => updatePlaylistItem(index, { notes: event.target.value })}
-                            />
-                            <Field label="Start delay">
-                              <DelayPicker
-                                allowDefault
-                                value={item.delaySec}
-                                onChange={(delaySec) => updatePlaylistItem(index, { delaySec })}
-                              />
-                            </Field>
-                            {isActive && (
-                              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                                <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                  <div className="grid grid-cols-3 gap-2">
-                    <Button variant="outline" disabled={!playlist.length} onClick={runPreviousPlaylistItem}>
-                      <CaretLeft />
-                      Prev
-                    </Button>
-                    <Button disabled={!playlist.length} onClick={runNextPlaylistItem}>
-                      <CaretRight />
-                      Next
-                    </Button>
-                    <Button variant="outline" disabled={!playlist.length} onClick={clearPlaylist}>
-                      <Eraser />
-                      Clear
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
+            <Playlist
+              items={playlist}
+              activeIndex={activePlaylistIndex}
+              isRunning={state.isRunning}
+              isPaused={state.isPaused}
+              isStarting={Boolean(state.isStarting)}
+              remainingMs={state.remainingMs}
+              totalMs={state.totalMs}
+              isOvertime={state.isOvertime}
+              overtimeMs={state.overtimeMs}
+              autoAdvance={config.settings.autoAdvance}
+              defaultDelaySec={config.settings.startDelaySec ?? 0}
+              defaultYellowSec={Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000)}
+              defaultRedSec={Math.floor((config.settings.wrapUp.redMs || 30000) / 1000)}
+              onSave={savePlaylist}
+              onRun={runPlaylistItem}
+              onPauseResume={() => (state.isPaused ? api?.resume() : api?.pause())}
+              onRename={(name) => api?.setTitle(name)}
+            />
           </TabsContent>
 
           <TabsContent value="messages">
@@ -2049,51 +1909,6 @@ export default function Page() {
             </div>
           </TabsContent>
         </Tabs>
-        <Dialog open={playlistDialogOpen} onOpenChange={setPlaylistDialogOpen}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Add Playlist Timer</DialogTitle>
-              <DialogDescription>Create a runnable show segment with optional production notes.</DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-4">
-              <Field label="Title">
-                <Input
-                  value={playlistDraft.title}
-                  onChange={(event) => setPlaylistDraft((current) => ({ ...current, title: event.target.value }))}
-                  placeholder="Keynote presentation"
-                />
-              </Field>
-              <Field label="Notes">
-                <Textarea
-                  className="min-h-24 resize-none"
-                  value={playlistDraft.notes || ""}
-                  onChange={(event) => setPlaylistDraft((current) => ({ ...current, notes: event.target.value }))}
-                  placeholder="Production cues for this segment..."
-                />
-              </Field>
-              <DurationInput
-                value={itemSeconds(playlistDraft)}
-                onChange={(total) => setPlaylistDraft((current) => ({ ...current, ...splitDuration(total) }))}
-              />
-              <Field label="Start delay">
-                <DelayPicker
-                  allowDefault
-                  value={playlistDraft.delaySec}
-                  onChange={(delaySec) => setPlaylistDraft((current) => ({ ...current, delaySec }))}
-                />
-              </Field>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setPlaylistDialogOpen(false)}>
-                Cancel
-              </Button>
-              <Button onClick={addPlaylistItem}>
-                <FloppyDisk />
-                Save to Playlist
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
         <Dialog open={authRequired} onOpenChange={(open) => setAuthRequired(open)}>
           <DialogContent>
             <DialogHeader>

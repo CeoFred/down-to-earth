@@ -35,3 +35,34 @@ export function parseDuration(text: string): number | null {
   const [, hours, minutes, seconds] = match
   return joinDuration({ hours: Number(hours), minutes: Number(minutes), seconds: Number(seconds) })
 }
+
+export const DEFAULT_ITEM_SECONDS = 300
+
+/**
+ * Reads lines such as "Worship 20m", "Sermon 1h 30m" or "Offering 5:00".
+ * A bare number at the end means minutes.
+ */
+export function parseQuickAdd(text: string) {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/^\s*\d+[.)]\s+/, "").trim())
+    .filter(Boolean)
+    .map((line) => {
+      const words = line.split(/\s+/)
+      let seconds: number | null = null
+      let used = 0
+
+      // The longest ending that reads as a time wins, so "1h 30m" stays whole.
+      for (let count = Math.min(3, words.length); count > 0 && seconds === null; count--) {
+        seconds = parseDuration(words.slice(-count).join(" "))
+        if (seconds !== null) used = count
+      }
+      if (seconds === null && /^\d+$/.test(words.at(-1) ?? "")) {
+        seconds = Number(words.at(-1)) * 60
+        used = 1
+      }
+
+      const title = words.slice(0, words.length - used).join(" ").replace(/[\s,;:\-–—]+$/, "")
+      return { title: title || "Untitled timer", seconds: seconds ?? DEFAULT_ITEM_SECONDS }
+    })
+}

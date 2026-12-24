@@ -56,6 +56,17 @@ export function Toaster() {
           >
             <Icon weight="fill" className="shrink-0" />
             <span>{toast.message}</span>
+            {toast.action && (
+              <button
+                className="shrink-0 cursor-pointer rounded-md bg-white/20 px-3 py-1 font-bold hover:bg-white/30"
+                onClick={() => {
+                  dismissToast(toast.id)
+                  toast.action?.run()
+                }}
+              >
+                {toast.action.label}
+              </button>
+            )}
             <button className="shrink-0 cursor-pointer opacity-70 hover:opacity-100" onClick={() => dismissToast(toast.id)} aria-label="Dismiss">
               <X />
             </button>
