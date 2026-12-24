@@ -385,7 +385,7 @@ export function EventCountdown({ api, media, saved, view, status, mainDisplayId,
               </Select>
             </Field>
             {!status?.window.active && free.length === 0 && (
-              <p className="text-xs text-muted-foreground">The main projector has the only display. Move it or close it on the Connect tab.</p>
+              <p className="text-xs text-muted-foreground">The main projector has the only display. Move it or close it on the Settings tab.</p>
             )}
             <div className="flex gap-2">
               <Button

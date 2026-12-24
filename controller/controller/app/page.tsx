@@ -1652,77 +1652,6 @@ export default function Page() {
                 </CardContent>
               </Card>
 
-              <Card>
-                <CardHeader>
-                  <CardTitle>Projector and NDI</CardTitle>
-                  <CardDescription>The projector window on this computer.</CardDescription>
-                  <CardAction>
-                    <Badge variant={projectorStatus.active ? "default" : "secondary"}>
-                      {projectorStatus.active ? "Online" : "Offline"}
-                    </Badge>
-                  </CardAction>
-                </CardHeader>
-                <CardContent className="grid gap-4">
-                  <Field label="Display">
-                    <Select
-                      value={String(selectedProjectorDisplayId ?? 0)}
-                      onValueChange={(value) => api?.controlProjector?.("setDisplay", { displayId: Number(value) })}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {projectorDisplays.map((display, index) => (
-                          <SelectItem key={display.id} value={String(display.id)}>
-                            {displayOptionLabel(display, index, projectorStatus.displayId)}
-                          </SelectItem>
-                        ))}
-                        {projectorDisplays.length === 0 && <SelectItem value="0">Default display</SelectItem>}
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      onClick={() =>
-                        projectorStatus.active
-                          ? api?.controlProjector?.("close")
-                          : api?.controlProjector?.("open", { displayId: selectedProjectorDisplayId })
-                      }
-                    >
-                      <Power />
-                      {projectorStatus.active ? "Close" : "Open"}
-                    </Button>
-                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("fullscreen")}>
-                      Fullscreen
-                    </Button>
-                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("reload")}>
-                      Reload
-                    </Button>
-                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("focus")}>
-                      Bring to front
-                    </Button>
-                  </div>
-                  <Separator />
-                  <VisibilityRow
-                    label="NDI® output"
-                    icon={<Broadcast className="size-4" />}
-                    checked={Boolean(config.settings.ndiEnabled)}
-                    onCheckedChange={(checked) => changeSettings({ ndiEnabled: checked }, "NDI output")}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {ndiStatus?.error
-                      ? `NDI failed: ${ndiStatus.error}`
-                      : ndiStatus?.sending
-                        ? `Sending as "${ndiStatus.sourceName}" at 1080p30. Receivers connected: ${ndiStatus.receivers}.`
-                        : "Sends the projector picture (no audio) over your local network."}{" "}
-                    NDI® is a registered trademark of Vizrt NDI AB.{" "}
-                    <a className="underline" href="https://ndi.video" target="_blank" rel="noreferrer">
-                      ndi.video
-                    </a>
-                  </p>
-                </CardContent>
-              </Card>
-
               <Card className="lg:col-span-2">
                 <CardHeader>
                   <CardTitle>Remote Devices</CardTitle>
@@ -1830,6 +1759,77 @@ export default function Page() {
                   {muted ? <SpeakerSlash /> : <SpeakerHigh />}
                   {muted ? "This device is muted" : "Sound on this device"}
                 </Button>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>Projector and NDI</CardTitle>
+                  <CardDescription>The projector window on this computer.</CardDescription>
+                  <CardAction>
+                    <Badge variant={projectorStatus.active ? "default" : "secondary"}>
+                      {projectorStatus.active ? "Online" : "Offline"}
+                    </Badge>
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                  <Field label="Display">
+                    <Select
+                      value={String(selectedProjectorDisplayId ?? 0)}
+                      onValueChange={(value) => api?.controlProjector?.("setDisplay", { displayId: Number(value) })}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {projectorDisplays.map((display, index) => (
+                          <SelectItem key={display.id} value={String(display.id)}>
+                            {displayOptionLabel(display, index, projectorStatus.displayId)}
+                          </SelectItem>
+                        ))}
+                        {projectorDisplays.length === 0 && <SelectItem value="0">Default display</SelectItem>}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      onClick={() =>
+                        projectorStatus.active
+                          ? api?.controlProjector?.("close")
+                          : api?.controlProjector?.("open", { displayId: selectedProjectorDisplayId })
+                      }
+                    >
+                      <Power />
+                      {projectorStatus.active ? "Close" : "Open"}
+                    </Button>
+                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("fullscreen")}>
+                      Fullscreen
+                    </Button>
+                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("reload")}>
+                      Reload
+                    </Button>
+                    <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("focus")}>
+                      Bring to front
+                    </Button>
+                  </div>
+                  <Separator />
+                  <VisibilityRow
+                    label="NDI® output"
+                    icon={<Broadcast className="size-4" />}
+                    checked={Boolean(config.settings.ndiEnabled)}
+                    onCheckedChange={(checked) => changeSettings({ ndiEnabled: checked }, "NDI output")}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {ndiStatus?.error
+                      ? `NDI failed: ${ndiStatus.error}`
+                      : ndiStatus?.sending
+                        ? `Sending as "${ndiStatus.sourceName}" at 1080p30. Receivers connected: ${ndiStatus.receivers}.`
+                        : "Sends the projector picture (no audio) over your local network."}{" "}
+                    NDI® is a registered trademark of Vizrt NDI AB.{" "}
+                    <a className="underline" href="https://ndi.video" target="_blank" rel="noreferrer">
+                      ndi.video
+                    </a>
+                  </p>
                 </CardContent>
               </Card>
 
