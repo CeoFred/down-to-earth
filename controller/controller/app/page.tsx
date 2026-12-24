@@ -58,6 +58,8 @@ import { AlarmSettings } from "@/components/alarm-settings"
 import { Attention, defaultAttention, type AttentionFavorite, type AttentionOptions } from "@/components/attention"
 import { BackgroundSettings, defaultBackground, type Background } from "@/components/background-settings"
 import { CommitInput } from "@/components/commit-input"
+import { EventCountdown } from "@/components/event-countdown"
+import type { EventApi, EventSaved, EventStatus, EventView } from "@/lib/event-countdown"
 import { ConnectLinks, type NetworkStatus } from "@/components/connect"
 import { DelayPicker } from "@/components/delay-picker"
 import { DurationInput } from "@/components/duration-input"
@@ -159,6 +161,7 @@ type AppConfig = {
     alarm?: Alarm
     readPlaylistTitle: boolean
     ndiEnabled?: boolean
+    eventCountdown?: EventSaved
     appearance: Appearance
     visibility: Visibility
     wrapUp: {
@@ -219,6 +222,8 @@ type NdiStatus = {
 
 type TimerApi = MediaApi & {
   isRemote?: boolean
+  /** Only the remote bridge; the app window has window.eventAPI. */
+  event?: EventApi
   start: (data: unknown) => unknown
   pause: () => unknown
   resume: () => unknown
@@ -263,6 +268,7 @@ type SpeechPayload = string | { text?: string }
 declare global {
   interface Window {
     timerAPI?: TimerApi
+    eventAPI?: EventApi
     io?: () => SocketLike
   }
 
@@ -540,6 +546,14 @@ function createRemoteTimerApi(): TimerApi | undefined {
     onSpeak: (cb) => socket.on("timer:speak", cb as never),
     onNdiStatus: (cb) => socket.on("timer:ndiStatus", cb as never),
     controlProjector: (action, data) => socket.emit("timer:controlProjector", action, data),
+    event: {
+      getState: () => new Promise((resolve) => socket.emit("event:getState", resolve)),
+      getStatus: () => new Promise((resolve) => socket.emit("event:getStatus", resolve)),
+      save: (change) => request("event:save", change),
+      control: (command) => request("event:output", command),
+      onUpdate: (cb) => socket.on("event:update", cb as never),
+      onStatus: (cb) => socket.on("event:status", cb as never),
+    },
     register: (pin) => register({ pin }),
     onNetwork: (cb) => socket.on("timer:network", cb as never),
     signOutAll: () => socket.emit("timer:signOutAll"),
@@ -600,6 +614,9 @@ export default function Page() {
   const [devices, setDevices] = useState<RemoteDevice[]>([])
   const [projectorStatus, setProjectorStatus] = useState<ProjectorStatus>({ active: false, displays: [] })
   const [ndiStatus, setNdiStatus] = useState<NdiStatus | null>(null)
+  const [eventApi, setEventApi] = useState<EventApi>()
+  const [eventView, setEventView] = useState<EventView | null>(null)
+  const [eventStatus, setEventStatus] = useState<EventStatus | null>(null)
   const [muted, setMuted] = useState(false)
   const [network, setNetwork] = useState<NetworkStatus>()
   const [lostConnection, setLostConnection] = useState(false)
@@ -722,6 +739,15 @@ export default function Page() {
       bridge.onNetwork?.(setNetwork)
       bridge.onSpeak?.(speak)
       bridge.onNdiStatus?.(setNdiStatus)
+      // Listened to here, not in the tab, so switching tabs adds no listeners.
+      const events = bridge.event ?? window.eventAPI
+      if (events) {
+        setEventApi(events)
+        events.onUpdate(setEventView)
+        events.onStatus(setEventStatus)
+        events.getState().then(setEventView)
+        events.getStatus().then(setEventStatus)
+      }
       bridge.onFinished?.(() => {
         const { alarmSound, alarm = defaultAlarm } = configRef.current.settings
         if (!mutedRef.current && alarm.output !== "projector") playAlarm(alarmSound, alarm)
@@ -1053,9 +1079,10 @@ export default function Page() {
         <UpdateBanner />
 
         <Tabs defaultValue="timer" className="grid gap-4">
-          <TabsList className="grid h-auto! w-full grid-cols-3 md:grid-cols-6 lg:w-fit">
+          <TabsList className="grid h-auto! w-full grid-cols-3 md:grid-cols-7 lg:w-fit">
             <TabsTrigger value="timer">Timer</TabsTrigger>
             <TabsTrigger value="playlist">Playlist</TabsTrigger>
+            <TabsTrigger value="countdown">Countdown</TabsTrigger>
             <TabsTrigger value="messages">Messages</TabsTrigger>
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
             <TabsTrigger value="connect">Connect</TabsTrigger>
@@ -1490,6 +1517,21 @@ export default function Page() {
                 </CardContent>
               </Card>
             </div>
+          </TabsContent>
+
+          <TabsContent value="countdown">
+            <EventCountdown
+              api={eventApi}
+              media={api ?? undefined}
+              saved={config.settings.eventCountdown}
+              view={eventView}
+              status={eventStatus}
+              mainDisplayId={projectorStatus.active ? projectorStatus.displayId : undefined}
+              isRemote={Boolean(api?.isRemote)}
+              viewerUrl={linkBase ? `${linkBase}/countdown` : ""}
+              fonts={fontOptions}
+              onCopy={copyText}
+            />
           </TabsContent>
 
           <TabsContent value="connect">
