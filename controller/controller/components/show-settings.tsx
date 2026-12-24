@@ -12,19 +12,32 @@ import { Switch } from "@/components/ui/switch"
 export type Show = {
   transitionSec: number
   timeUpMessage: string
-  showNextTitle: boolean
-  showRundown: boolean
-  showNextLine: boolean
+  showTransition: boolean
   endMessage: string
-  theme: "cinematic" | "bold" | "minimal"
+  theme: string
 }
+
+const THEMES = [
+  ["cinematic", "Cinematic"],
+  ["bold", "Bold"],
+  ["minimal", "Minimal"],
+  ["neon", "Neon"],
+  ["sunset", "Sunset"],
+  ["liquid", "Liquid fill"],
+  ["orbit", "Orbit"],
+  ["sonar", "Sonar"],
+  ["segments", "Segments"],
+  ["flip", "Flip clock"],
+  ["punch", "Big punch"],
+  ["wipe", "Wipe"],
+  ["synthwave", "Synthwave"],
+  ["spotlight", "Spotlight"],
+]
 
 export const defaultShow: Show = {
   transitionSec: 10,
   timeUpMessage: "Time's up",
-  showNextTitle: true,
-  showRundown: true,
-  showNextLine: false,
+  showTransition: true,
   endMessage: "Thank you",
   theme: "cinematic",
 }
@@ -33,7 +46,6 @@ type Props = {
   show: Show
   autoAdvance: boolean
   isRunning: boolean
-  onAutoAdvance: (on: boolean) => void
   onChange: (patch: Partial<Show>) => void
   onPreview: () => void
 }
@@ -47,7 +59,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   )
 }
 
-export function ShowSettings({ show, autoAdvance, isRunning, onAutoAdvance, onChange, onPreview }: Props) {
+export function ShowSettings({ show, autoAdvance, isRunning, onChange, onPreview }: Props) {
   return (
     <Card>
       <CardHeader>
@@ -56,21 +68,26 @@ export function ShowSettings({ show, autoAdvance, isRunning, onAutoAdvance, onCh
       </CardHeader>
       <CardContent className="grid gap-4 md:grid-cols-2">
         <div className="grid content-start gap-3">
-          <Toggle label="Advance automatically" checked={autoAdvance} onChange={onAutoAdvance} />
-          <Toggle label="Show the next item's title" checked={show.showNextTitle} onChange={(showNextTitle) => onChange({ showNextTitle })} />
-          <Toggle label="Show “3 of 5” during the show" checked={show.showRundown} onChange={(showRundown) => onChange({ showRundown })} />
-          <Toggle label="Show a “Next: …” line" checked={show.showNextLine} onChange={(showNextLine) => onChange({ showNextLine })} />
-        </div>
-        <div className="grid content-start gap-3">
+          <Toggle label="Show a transition screen" checked={show.showTransition} onChange={(showTransition) => onChange({ showTransition })} />
+          <p className="text-xs text-muted-foreground">
+            {!autoAdvance
+              ? "Items only move on by themselves when Auto-advance is on, under Settings."
+              : show.showTransition
+                ? "The countdown to the next item fills the screen."
+                : "The next item starts as soon as time is up."}
+          </p>
           <div className="grid gap-2">
             <Label className="text-xs text-muted-foreground">Time before the next item (3 to 300 seconds)</Label>
             <CommitInput
               aria-label="Time before the next item"
               inputMode="numeric"
+              disabled={!show.showTransition}
               value={String(show.transitionSec)}
               onCommit={(text) => onChange({ transitionSec: Math.min(300, Math.max(3, Number.parseInt(text, 10) || 10)) })}
             />
           </div>
+        </div>
+        <div className="grid content-start gap-3">
           <div className="grid gap-2">
             <Label className="text-xs text-muted-foreground">Message when time is up</Label>
             <CommitInput aria-label="Message when time is up" value={show.timeUpMessage} onCommit={(timeUpMessage) => onChange({ timeUpMessage })} />
@@ -82,14 +99,16 @@ export function ShowSettings({ show, autoAdvance, isRunning, onAutoAdvance, onCh
           <div className="grid gap-2">
             <Label className="text-xs text-muted-foreground">Transition style</Label>
             <div className="flex gap-2">
-              <Select value={show.theme} onValueChange={(theme) => onChange({ theme: theme as Show["theme"] })}>
+              <Select value={show.theme} onValueChange={(theme) => onChange({ theme })}>
                 <SelectTrigger className="flex-1">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="cinematic">Cinematic</SelectItem>
-                  <SelectItem value="bold">Bold</SelectItem>
-                  <SelectItem value="minimal">Minimal</SelectItem>
+                  {THEMES.map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
               <Button variant="outline" disabled={isRunning} onClick={onPreview}>

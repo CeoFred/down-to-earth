@@ -14,7 +14,7 @@ export type Background = {
   color2: string
   angle: number
   file: string
-  animation: "aurora" | "particles" | "waves" | "starfield" | "bokeh"
+  animation: string
   dim: number
   blur: number
 }
@@ -44,6 +44,16 @@ const ANIMATIONS = [
   ["waves", "Waves"],
   ["starfield", "Starfield"],
   ["bokeh", "Soft bokeh"],
+  ["nebula", "Nebula"],
+  ["rays", "Light rays"],
+  ["ripples", "Ripples"],
+  ["grid", "Neon grid"],
+  ["constellation", "Constellation"],
+  ["fireflies", "Fireflies"],
+  ["bubbles", "Bubbles"],
+  ["snow", "Snow"],
+  ["rain", "Rain"],
+  ["confetti", "Confetti"],
 ] as const
 
 function Range({ label, value, max, onChange }: { label: string; value: number; max: number; onChange: (value: number) => void }) {

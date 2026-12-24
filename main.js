@@ -74,13 +74,10 @@ let config = {
   settings: {
     autoAdvance: false,
     startDelaySec: 0,            // Countdown before a timer starts; 0 = none
-    startBeep: true,
     show: {
       transitionSec: 10,          // Time between playlist items when auto-advancing
       timeUpMessage: "Time's up",
-      showNextTitle: true,
-      showRundown: true,          // "3 of 5" strip during a playlist
-      showNextLine: false,
+      showTransition: true,       // Screen between items when auto-advancing
       endMessage: "Thank you",
       theme: "cinematic"          // "cinematic", "bold", "minimal"
     },

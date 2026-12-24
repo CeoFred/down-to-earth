@@ -6,6 +6,8 @@ function createStage({ playBeep, fitText }) {
   const RING_LENGTH = 2 * Math.PI * 45;
   let act = null;
   let preview = null;
+  let closing = false;
+  let lastSecond = null;
 
   // Short transitions give the middle act whatever the other two leave over.
   function actFor({ remainingMs, totalMs, ended }) {
@@ -36,72 +38,75 @@ function createStage({ playBeep, fitText }) {
   }
 
   function show(transition, config, currentIndex) {
-    const show = config?.settings?.show || {};
-    const playlist = config?.settings?.playlists || [];
-    const next = playlist[currentIndex + 1];
+    const settings = config?.settings?.show || {};
+    const next = config?.settings?.playlists?.[currentIndex + 1];
     const nextAct = actFor(transition);
-    stage.className = `active act-${nextAct} theme-${show.theme || 'cinematic'}`;
+    stage.className = `active act-${nextAct} theme-${settings.theme || 'cinematic'}`;
     stage.classList.toggle('held', Boolean(transition.held));
+    stage.style.setProperty('--progress', 1 - transition.remainingMs / transition.totalMs);
 
-    const nextTitle = show.showNextTitle !== false && next?.title ? next.title : 'Next item';
+    const count = byId('stage-count');
     const seconds = Math.ceil(transition.remainingMs / 1000);
-    byId('stage-count').textContent = seconds;
     byId('stage-ring').style.strokeDashoffset = RING_LENGTH * (1 - transition.remainingMs / transition.totalMs);
+    if (seconds !== lastSecond) {
+      lastSecond = seconds;
+      count.textContent = seconds;
+      // Restart the once-a-second animation some styles use.
+      stage.classList.remove('tick');
+      void stage.offsetWidth;
+    }
+    stage.classList.add('tick');
 
     if (nextAct !== act) {
       act = nextAct;
-      if (nextAct === 'timeup') spellOut(byId('stage-message'), show.timeUpMessage ?? "Time's up");
-      if (nextAct === 'end') spellOut(byId('stage-message'), show.endMessage || 'The end');
+      if (nextAct === 'timeup') spellOut(byId('stage-message'), settings.timeUpMessage ?? "Time's up");
+      if (nextAct === 'end') spellOut(byId('stage-message'), settings.endMessage || 'The end');
       fitText(byId('stage-message'), 24);
     }
 
     const titleElement = byId('stage-title');
+    const nextTitle = next?.title || 'Next item';
     if (titleElement.textContent !== nextTitle) titleElement.textContent = nextTitle;
     if (act === 'next' || act === 'handover') fitText(titleElement, 24);
-
-    const length = next
-      ? (next.hours || 0) * 3600 + (next.minutes || 0) * 60 + (next.seconds || 0)
-      : 0;
-    byId('stage-meta').textContent = next
-      ? `${timeParts(length * 1000).join(':')} · ${currentIndex + 2} of ${playlist.length}`
-      : '';
   }
 
   function stopPreview() {
     if (!preview) return;
     clearInterval(preview);
     preview = null;
+    closing = false;
     hide();
   }
 
-  // Shows the transition without touching the timer.
-  function playPreview(config) {
+  // Runs the stage on its own clock, for a preview or the end of the show.
+  function run(config, totalMs, ended) {
     stopPreview();
-    const totalMs = Math.min(12, Math.max(3, config?.settings?.show?.transitionSec || 10)) * 1000;
+    closing = ended;
     const startedAt = Date.now();
     const step = () => {
       const remainingMs = totalMs - (Date.now() - startedAt);
       if (remainingMs <= 0) return stopPreview();
-      show({ totalMs, remainingMs, held: false, ended: false }, config, 0);
+      show({ totalMs, remainingMs, held: false, ended }, config, 0);
     };
     preview = setInterval(step, 100);
     step();
   }
 
+  const playPreview = (config) =>
+    run(config, Math.min(12, Math.max(3, config?.settings?.show?.transitionSec || 10)) * 1000, false);
+
+  const playClosing = (config) => run(config, 10000, true);
+
   // "3 of 5" and a strip of segments while a playlist runs.
   function renderRundown(config, index, visible) {
-    const show = config?.settings?.show || {};
     const playlist = config?.settings?.playlists || [];
     const rundown = byId('rundown');
-    const on = visible && show.showRundown !== false && index >= 0 && index < playlist.length && playlist.length > 1;
-    const next = playlist[index + 1];
-    const line = visible && show.showNextLine && index >= 0 && next ? `Next: ${next.title}` : '';
-    const changed = document.body.classList.contains('has-rundown') !== Boolean(on || line);
-    document.body.classList.toggle('has-rundown', Boolean(on || line));
-    rundown.hidden = !on && !line;
+    const on = visible && index >= 0 && index < playlist.length && playlist.length > 1;
+    const changed = document.body.classList.contains('has-rundown') !== on;
+    document.body.classList.toggle('has-rundown', on);
+    rundown.hidden = !on;
 
     byId('rundown-count').textContent = on ? `${index + 1} of ${playlist.length}` : '';
-    byId('rundown-next').textContent = line;
     const strip = byId('rundown-strip');
     const count = on ? playlist.length : 0;
     while (strip.children.length > count) strip.lastChild.remove();
@@ -140,16 +145,16 @@ function createStage({ playBeep, fitText }) {
       ? document.querySelector('.content-wrapper')
       : area === 'notes' && notes.classList.contains('active') ? notes : byId('time');
 
-    const run = (element, frames, duration, extra = {}) =>
+    const loop = (element, frames, duration, extra = {}) =>
       running.push(element.animate(frames, { duration, iterations: Infinity, ...extra }));
 
     const move = (x, y) => ({ translate: `${x * power}vw ${y * power}vh` });
     if (effect === 'shake') {
-      run(target, [move(0, 0), move(-1, -0.6), move(1, 0.6), move(-1, 0.4), move(0, 0)], 250);
+      loop(target, [move(0, 0), move(-1, -0.6), move(1, 0.6), move(-1, 0.4), move(0, 0)], 250);
     } else if (effect === 'pulse') {
-      run(target, [{ scale: 1 }, { scale: 1 + 0.08 * power }, { scale: 1 }], 800, { easing: 'ease-in-out' });
+      loop(target, [{ scale: 1 }, { scale: 1 + 0.08 * power }, { scale: 1 }], 800, { easing: 'ease-in-out' });
     } else if (effect === 'zoom') {
-      run(target, [{ scale: 1 }, { scale: 1 + 0.18 * power, offset: 0.4 }, { scale: 1 + 0.18 * power, offset: 0.7 }, { scale: 1 }], 1600, { easing: 'ease-in-out' });
+      loop(target, [{ scale: 1 }, { scale: 1 + 0.18 * power, offset: 0.4 }, { scale: 1 + 0.18 * power, offset: 0.7 }, { scale: 1 }], 1600, { easing: 'ease-in-out' });
     }
 
     // Flashing stays under three times a second, to be safe for people with epilepsy.
@@ -164,11 +169,11 @@ function createStage({ playBeep, fitText }) {
         overlay.style.boxShadow = 'none';
         overlay.style.mixBlendMode = 'normal';
         const peak = Math.min(1, 0.45 * power);
-        run(overlay, frames.map((frame) => ({ ...frame, opacity: frame.opacity * peak })), hard ? 400 : 900);
+        loop(overlay, frames.map((frame) => ({ ...frame, opacity: frame.opacity * peak })), hard ? 400 : 900);
       } else {
         const lit = { color, textShadow: `0 0 ${4 * power}vh ${color}` };
         const dim = { opacity: hard ? 0.15 : 0.5 };
-        run(target, hard
+        loop(target, hard
           ? [lit, { ...lit, offset: 0.5 }, { ...dim, offset: 0.5 }, dim]
           : [{}, lit, {}], hard ? 400 : 900);
       }
@@ -179,10 +184,10 @@ function createStage({ playBeep, fitText }) {
         overlay.hidden = false;
         overlay.style.background = 'transparent';
         overlay.style.boxShadow = `inset 0 0 ${12 * power}vh ${4 * power}vh ${color}`;
-        run(overlay, [{ opacity: 0.35 }, { opacity: 1 }, { opacity: 0.35 }], 1200);
+        loop(overlay, [{ opacity: 0.35 }, { opacity: 1 }, { opacity: 0.35 }], 1200);
       } else {
         const glow = (size) => ({ filter: `drop-shadow(0 0 ${size * power}vh ${color})` });
-        run(target, [glow(0.5), glow(4), glow(0.5)], 1200);
+        loop(target, [glow(0.5), glow(4), glow(0.5)], 1200);
       }
     }
 
@@ -197,6 +202,8 @@ function createStage({ playBeep, fitText }) {
     show,
     hide,
     playPreview,
+    playClosing,
+    isClosing: () => closing,
     stopPreview,
     isPreviewing: () => Boolean(preview),
     renderRundown,

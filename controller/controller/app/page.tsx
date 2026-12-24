@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import QRCode from "qrcode"
 import {
   ArrowClockwise,
+  ArrowsClockwise,
   BellRinging,
   Broadcast,
   Clock,
@@ -149,7 +150,6 @@ type AppConfig = {
   settings: {
     autoAdvance: boolean
     startDelaySec?: number
-    startBeep?: boolean
     show?: Show
     attention?: AttentionOptions
     attentionFavorites?: AttentionFavorite[]
@@ -189,9 +189,10 @@ type TimerState = {
   isRunning: boolean
   isPaused: boolean
   isStarting?: boolean
-  transition?: { totalMs: number; remainingMs: number; held: boolean; ended: boolean } | null
+  transition?: { totalMs: number; remainingMs: number; held: boolean } | null
   attention?: AttentionOptions | null
   startsInMs?: number
+  showEnded?: boolean
   isOvertime: boolean
   overtimeMs: number
   customTitle?: string
@@ -615,6 +616,7 @@ export default function Page() {
   const mutedRef = useRef(muted)
   const configRef = useRef(config)
   const lastMilestoneRef = useRef<number | null>(null)
+  const wasOvertimeRef = useRef(false)
   const appearanceRef = useRef(appearance)
   const appearanceEditedAtRef = useRef(0)
   const appearanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -652,8 +654,9 @@ export default function Page() {
 
   const followTimer = useCallback(
     (next: TimerState) => {
-      // A new item starting silences the last one's alarm.
-      if (!next.isRunning || (!next.isOvertime && !next.isStarting)) stopAlarm()
+      // Stopping or restarting silences the alarm; the show moving on does not.
+      if ((wasOvertimeRef.current && !next.isOvertime && !next.showEnded) || (!next.isRunning && !next.showEnded)) stopAlarm()
+      wasOvertimeRef.current = next.isOvertime
       if (!next.isRunning || next.isOvertime || next.isStarting) {
         lastMilestoneRef.current = null
         return
@@ -1049,7 +1052,7 @@ export default function Page() {
           </div>
         )}
 
-        {transition && !transition.ended && (
+        {transition && (
           <div role="status" aria-label="Transition" className="flex flex-wrap items-center justify-center gap-3 rounded-xl bg-primary px-4 py-3 text-base font-semibold text-primary-foreground">
             <span>
               {transition.held ? "Holding before" : "Up next:"} {upNext?.title} · {Math.ceil(transition.remainingMs / 1000)}s
@@ -1241,8 +1244,7 @@ export default function Page() {
               isOvertime={state.isOvertime}
               overtimeMs={state.overtimeMs}
               autoAdvance={config.settings.autoAdvance}
-              transitionSec={show.transitionSec}
-              defaultDelaySec={config.settings.startDelaySec ?? 0}
+              transitionSec={show.showTransition ? show.transitionSec : 0}
               defaultYellowSec={Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000)}
               defaultRedSec={Math.floor((config.settings.wrapUp.redMs || 30000) / 1000)}
               onSave={savePlaylist}
@@ -1255,7 +1257,6 @@ export default function Page() {
                 show={show}
                 autoAdvance={config.settings.autoAdvance}
                 isRunning={state.isRunning}
-                onAutoAdvance={(autoAdvance) => changeSettings({ autoAdvance })}
                 onChange={(patch) => changeSettings({ show: { ...show, ...patch } }, "Show settings")}
                 onPreview={() => api?.previewTransition?.()}
               />
@@ -1687,6 +1688,12 @@ export default function Page() {
                 </CardHeader>
                 <CardContent className="grid gap-4">
                 <VisibilityRow
+                  label="Auto-advance playlist"
+                  icon={<ArrowsClockwise className="size-4" />}
+                  checked={config.settings.autoAdvance}
+                  onCheckedChange={(checked) => changeSettings({ autoAdvance: checked })}
+                />
+                <VisibilityRow
                   label="TTS announcements"
                   icon={<BellRinging className="size-4" />}
                   checked={config.settings.ttsEnabled}
@@ -1698,18 +1705,12 @@ export default function Page() {
                   checked={config.settings.readPlaylistTitle}
                   onCheckedChange={(checked) => changeSettings({ readPlaylistTitle: checked })}
                 />
-                <Field label="Start delay">
+                <Field label="Start delay for quick timers">
                   <DelayPicker
                     value={config.settings.startDelaySec ?? 0}
-                    onChange={(seconds) => changeSettings({ startDelaySec: seconds ?? 0 })}
+                    onChange={(startDelaySec) => changeSettings({ startDelaySec })}
                   />
                 </Field>
-                <VisibilityRow
-                  label="Beep during start delay"
-                  icon={<SpeakerHigh className="size-4" />}
-                  checked={config.settings.startBeep !== false}
-                  onCheckedChange={(checked) => changeSettings({ startBeep: checked })}
-                />
                 <AlarmSettings
                   api={api ?? undefined}
                   sound={config.settings.alarmSound}

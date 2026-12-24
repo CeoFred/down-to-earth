@@ -122,7 +122,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     let lastZone = 'green';
     let audioCtx = null;
     let fitRaf = null;
-    let lastCountdownSecond = null;
+    let wasOvertime = false;
+    let showHadEnded = null;
     let fittedTimeLength = 0;
 
     const stage = createStage({
@@ -232,36 +233,36 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (timeDisplay.textContent.length !== fittedTimeLength) fitTimeText();
     }
 
-    // The 3, 2, 1 before a delayed timer starts, with a beep on the last three.
-    function renderCountdown(startsInMs, config) {
-      const second = Math.ceil(startsInMs / 1000);
+    // The 3, 2, 1 before a delayed timer starts. Silent.
+    function renderCountdown(startsInMs) {
       label.style.display = 'none';
       timeDisplay.style.display = 'block';
-      setTimeHTML(String(second));
-      if (second !== lastCountdownSecond && second <= 3 && config?.settings?.startBeep !== false) {
-        playBeep(660, 0.15);
-      }
-      lastCountdownSecond = second;
+      setTimeHTML(String(Math.ceil(startsInMs / 1000)));
     }
 
-    function render({ remainingMs, totalMs, isOvertime, overtimeMs, isPaused, isRunning, currentPlaylistIndex, currentTitle, activeWrapUp, isStarting, startsInMs, transition }) {
+    function render({ remainingMs, totalMs, isOvertime, overtimeMs, isPaused, isRunning, currentPlaylistIndex, currentTitle, activeWrapUp, isStarting, startsInMs, transition, showEnded }) {
       const config = (window.lastConfig || state.config);
       const vis = config?.settings?.visibility || { showTimer: true, showBar: true, showTitle: true, showNotes: true, showClock: false };
       const wrapUp = activeWrapUp || config?.settings?.wrapUp || { yellowMs: 60000, redMs: 30000, flashOnRed: true, flashOnOvertime: true };
 
       const clockEl = document.getElementById('clock');
-      if (clockEl) clockEl.style.display = vis.showClock ? 'block' : 'none';
+      if (clockEl) clockEl.style.display = vis.showClock && !isStarting ? 'block' : 'none';
 
       const container = document.querySelector('.progress-container');
       const timerStack = document.querySelector('.timer-stack');
 
-      if (!isOvertime || !isRunning) window.DTESounds.stop();
+      // Keep the alarm ringing when the show simply moves on or ends.
+      if ((wasOvertime && !isOvertime && !showEnded) || (!isRunning && !showEnded)) window.DTESounds.stop();
+      wasOvertime = isOvertime;
 
       // A real transition or countdown always replaces a preview.
-      if (isRunning && stage.isPreviewing() && (transition || isStarting)) stage.stopPreview();
+      if (stage.isPreviewing() && (isRunning || (stage.isClosing() && !showEnded))) stage.stopPreview();
+      // Only when it happens in front of us, not when a screen joins later.
+      if (showEnded && showHadEnded === false) stage.playClosing(config);
+      showHadEnded = Boolean(showEnded);
       if (transition) stage.show(transition, config, currentPlaylistIndex);
       else if (!stage.isPreviewing()) stage.hide();
-      if (stage.renderRundown(config, currentPlaylistIndex ?? -1, !transition)) scheduleLayoutFit();
+      if (stage.renderRundown(config, currentPlaylistIndex ?? -1, !transition && !isStarting)) scheduleLayoutFit();
 
       if (isOvertime) {
         if (titleEl) titleEl.style.display = 'none';
@@ -286,7 +287,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
       } else {
         if (titleEl) {
-          titleEl.style.display = vis.showTitle ? 'block' : 'none';
+          titleEl.style.display = vis.showTitle && !isStarting ? 'block' : 'none';
           if (currentTitle !== undefined) titleEl.textContent = currentTitle;
           scheduleLayoutFit();
         }
@@ -295,14 +296,9 @@ window.addEventListener('DOMContentLoaded', async () => {
         label.textContent = '';
         timeDisplay.style.display = vis.showTimer ? 'block' : 'none';
         if (isStarting) {
-          renderCountdown(startsInMs, config);
+          renderCountdown(startsInMs);
         } else {
           setTimeHTML(formatTimeHTML(remainingMs));
-          // A short beep marks the start after a countdown.
-          if (lastCountdownSecond !== null) {
-            if (isRunning && config?.settings?.startBeep !== false) playBeep(990, 0.4);
-            lastCountdownSecond = null;
-          }
         }
         timeDisplay.classList.remove('overtime');
         timeDisplay.classList.remove('overtime-pulse');
@@ -339,7 +335,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         if (remainingMs > wrapUp.yellowMs) lastZone = 'green';
 
         // Progress Bar Visibility
-        if (container) container.style.display = vis.showBar ? 'flex' : 'none';
+        if (container) container.style.display = vis.showBar && !isStarting ? 'flex' : 'none';
 
         if (totalMs > 0 && !isStarting) {
           setSegments(remainingMs, totalMs, wrapUp);

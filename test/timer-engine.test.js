@@ -74,13 +74,23 @@ test('a playlist item advances after 10 seconds, with its notes and warnings', (
   assert.deepStrictEqual(events.started, [0, 1]);
 });
 
-test('after the last item the closing screen stays until reset', () => {
+test('after the last item the timer goes idle and says the show ended', () => {
   const { timer, pass } = setup({ autoAdvance: true });
   timer.start(1000, null, 1);
-  pass(11000);
-  assert.strictEqual(timer.getState().currentPlaylistIndex, 1);
-  assert.strictEqual(timer.getState().transition.ended, true);
+  pass(2000);
+  const state = timer.getState();
+  assert.strictEqual(state.isRunning, false);
+  assert.strictEqual(state.currentPlaylistIndex, -1);
+  assert.strictEqual(state.showEnded, true);
   timer.reset();
+  assert.strictEqual(timer.getState().showEnded, false);
+});
+
+test('without the transition screen the next item starts at once', () => {
+  const { timer, pass } = setup({ autoAdvance: true, show: { showTransition: false } });
+  timer.start(1000, null, 0);
+  pass(1000);
+  assert.strictEqual(timer.getState().currentPlaylistIndex, 1);
   assert.strictEqual(timer.getState().transition, null);
 });
 
@@ -134,7 +144,11 @@ test('pausing holds the start delay and reset cancels it', () => {
 
 test("a playlist item's own delay wins, including no delay", () => {
   const playlists = [{ title: 'A', minutes: 1, seconds: 0, delaySec: 0 }, { title: 'B', minutes: 1, seconds: 0, delaySec: 8 }];
-  const { timer } = setup({ startDelaySec: 3, playlists });
+  const { timer } = setup({ startDelaySec: 3, playlists: [...playlists, { title: 'C', minutes: 1, seconds: 0 }] });
+  timer.start(60000, null, 2);
+  assert.strictEqual(timer.getState().isStarting, false);
+  timer.start(60000);
+  assert.strictEqual(timer.getState().startsInMs, 3000);
   timer.start(60000, null, 0);
   assert.strictEqual(timer.getState().isStarting, false);
   timer.start(60000, null, 1);
@@ -142,10 +156,10 @@ test("a playlist item's own delay wins, including no delay", () => {
 });
 
 test('advancing uses hours and the next item delay', () => {
-  const playlists = [{ title: 'A', minutes: 0, seconds: 1 }, { title: 'B', hours: 2, minutes: 0, seconds: 0 }];
-  const { timer, pass } = setup({ autoAdvance: true, startDelaySec: 30, playlists });
+  const playlists = [{ title: 'A', minutes: 0, seconds: 1 }, { title: 'B', hours: 2, minutes: 0, seconds: 0, delaySec: 30 }];
+  const { timer, pass } = setup({ autoAdvance: true, playlists });
   timer.start(1000, null, 0);
-  pass(41000);
+  pass(20000);
   assert.strictEqual(timer.getState().totalMs, 7200000);
   assert.strictEqual(timer.getState().isStarting, true);
 });

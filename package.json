@@ -40,6 +40,7 @@
       "projector.js",
       "projector-effects.js",
       "projector-background.js",
+      "transition-themes.css",
       "package.json",
       "!dist/**/*",
       "!controller/controller/node_modules/**/*",

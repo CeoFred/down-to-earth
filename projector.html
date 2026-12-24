@@ -130,7 +130,8 @@
       }
 
       #time {
-        font-size: var(--timer-size);
+        /* Leave room for a tall bar. */
+        font-size: min(var(--timer-size), calc((100vh - var(--bar-height)) * 0.5));
         font-weight: 800;
         color: var(--timer-color);
         font-family: var(--timer-font);
@@ -144,7 +145,7 @@
       }
 
       #clock {
-        font-size: var(--clock-size);
+        font-size: min(var(--clock-size), calc((100vh - var(--bar-height)) * 0.18));
         font-weight: 600;
         color: var(--clock-color);
         font-family: var(--timer-font);
@@ -241,24 +242,25 @@
       @keyframes burst { from { opacity: 0.95; scale: 0.2; } to { opacity: 0; scale: 3; } }
       @keyframes shockwave { from { opacity: 0.9; scale: 0.1; } to { opacity: 0; scale: 6; } }
 
-      #stage-up-next, #stage-title-mask, #stage-meta, #stage-dial { display: none; }
-      .act-next #stage-up-next, .act-handover #stage-up-next,
-      .act-next #stage-meta, .act-handover #stage-meta { display: block; }
+      #stage > :not(#stage-decor) { position: relative; z-index: 1; }
+      #stage-decor { position: absolute; inset: 0; pointer-events: none; }
+      #stage-up-next, #stage-title-mask, #stage-dial { display: none; }
+      .act-next #stage-up-next, .act-handover #stage-up-next { display: block; }
       .act-next #stage-title-mask, .act-handover #stage-title-mask { display: block; overflow: hidden; }
       .act-next #stage-title, .act-handover #stage-title { animation: title-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
       @keyframes title-rise { from { translate: 0 110%; } }
-      #stage-up-next { color: var(--stage-accent); font-size: 3.5vh; font-weight: 800; letter-spacing: 0.5em; }
-      #stage-title { font-size: 16vh; }
-      #stage-meta { font-size: 3.5vh; opacity: 0.75; font-variant-numeric: tabular-nums; }
+      #stage-up-next { color: var(--stage-accent); font-size: 2.8vh; font-weight: 800; letter-spacing: 0.5em; }
+      #stage-title { font-size: 8vh; max-height: 18vh; }
 
+      /* The countdown is the main thing on screen. */
       .act-next #stage-dial, .act-handover #stage-dial { display: grid; place-items: center; }
-      #stage-dial { width: 30vmin; height: 30vmin; position: relative; }
-      #stage-dial svg { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke-width: 6; }
+      #stage-dial { width: 64vmin; height: 64vmin; flex-shrink: 0; }
+      #stage-dial svg { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke-width: 4; overflow: visible; }
       #stage-dial .track { stroke: currentColor; opacity: 0.15; }
       #stage-ring { stroke: var(--stage-accent); stroke-linecap: round; stroke-dasharray: 282.74; transition: stroke-dashoffset 0.25s linear; }
-      #stage-count { font-size: 12vmin; font-weight: 900; font-variant-numeric: tabular-nums; }
+      #stage-count { position: relative; font-size: 30vmin; line-height: 1; font-weight: 900; font-variant-numeric: tabular-nums; }
       .act-handover #stage-dial { animation: handover-pulse 1s ease-in-out infinite; }
-      @keyframes handover-pulse { 50% { scale: 1.15; } }
+      @keyframes handover-pulse { 50% { scale: 1.08; } }
       .act-handover::after { border: 1vmin solid var(--stage-accent); animation: shockwave 1s ease-out infinite; }
       #stage.held #stage-dial { animation: none; opacity: 0.6; }
 
@@ -286,7 +288,6 @@
       #rundown-strip i { flex: 1; height: 0.8vh; border-radius: 1vh; background: rgba(255, 255, 255, 0.15); }
       #rundown-strip i.done { background: rgba(255, 255, 255, 0.5); }
       #rundown-strip i.current { background: var(--bar-color); }
-      #rundown-next { max-width: 40vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       body.has-rundown .content-wrapper { padding-top: 7vh; }
 
       /* ---- Get Attention, whole screen ---- */
@@ -548,6 +549,7 @@
         display: block;
       }
     </style>
+    <link rel="stylesheet" href="transition-themes.css" />
   </head>
   <body>
     <div id="backdrop"></div>
@@ -558,14 +560,13 @@
     <div id="rundown" hidden>
       <span id="rundown-count"></span>
       <div id="rundown-strip"></div>
-      <span id="rundown-next"></span>
     </div>
 
     <div id="stage" aria-live="polite">
+      <div id="stage-decor"></div>
       <div id="stage-message"></div>
       <div id="stage-up-next">Up next</div>
       <div id="stage-title-mask"><div id="stage-title"></div></div>
-      <div id="stage-meta"></div>
       <div id="stage-dial">
         <svg viewBox="0 0 100 100">
           <circle class="track" cx="50" cy="50" r="45" />

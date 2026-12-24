@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import {
+  ArrowCounterClockwise,
   CaretDown,
   CaretLeft,
   CaretRight,
@@ -50,7 +51,6 @@ type Props = {
   overtimeMs: number
   autoAdvance: boolean
   transitionSec: number
-  defaultDelaySec: number
   defaultYellowSec: number
   defaultRedSec: number
   onSave: (items: PlaylistItem[]) => unknown
@@ -101,7 +101,7 @@ export function Playlist(props: Props) {
   const nextItem = items[activeIndex + 1]
 
   const lengthOf = (item: PlaylistItem) => Math.max(0, joinDuration(item))
-  const delayOf = (item: PlaylistItem) => item.delaySec ?? props.defaultDelaySec
+  const delayOf = (item: PlaylistItem) => item.delaySec ?? 0
   const totalSeconds = items.reduce((sum, item) => sum + lengthOf(item), 0)
   const upcoming = items.slice(isLive && activeIndex >= 0 ? activeIndex + 1 : 0)
   const secondsLeft =
@@ -289,6 +289,16 @@ export function Playlist(props: Props) {
                     >
                       {active && !isPaused ? <Pause /> : <Play />}
                     </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className={active ? "" : "max-sm:hidden"}
+                      title="Restart this item"
+                      disabled={!active}
+                      onClick={() => onRun(item, index)}
+                    >
+                      <ArrowCounterClockwise />
+                    </Button>
                     <Button variant="ghost" size="icon" className="max-sm:hidden" title="Duplicate" onClick={() => duplicate(index)}>
                       <Copy />
                     </Button>
@@ -343,7 +353,7 @@ export function Playlist(props: Props) {
                         </div>
                         <div className="grid gap-2">
                           <Label className="text-xs text-muted-foreground">Start delay</Label>
-                          <DelayPicker allowDefault value={item.delaySec} onChange={(delaySec) => update(index, { delaySec })} />
+                          <DelayPicker value={item.delaySec ?? 0} onChange={(delaySec) => update(index, { delaySec })} />
                         </div>
                         <div className="grid grid-cols-2 gap-2 sm:hidden">
                           <Button variant="outline" onClick={() => duplicate(index)}>

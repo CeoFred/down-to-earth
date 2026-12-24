@@ -7,25 +7,22 @@ import { CommitInput } from "@/components/commit-input"
 
 const CHOICES = [0, 3, 5, 10]
 
-/** Seconds to count down before a timer starts. `undefined` means "use the default". */
+/** Seconds to count down before a timer starts. */
 export function DelayPicker({
   value,
   onChange,
-  allowDefault = false,
 }: {
-  value: number | undefined
-  onChange: (seconds: number | undefined) => void
-  allowDefault?: boolean
+  value: number
+  onChange: (seconds: number) => void
 }) {
   const [customOpen, setCustomOpen] = useState(false)
-  const isCustom = customOpen || (value !== undefined && !CHOICES.includes(value))
-  const options: (number | undefined)[] = allowDefault ? [undefined, ...CHOICES] : CHOICES
+  const isCustom = customOpen || !CHOICES.includes(value)
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {options.map((option) => (
+      {CHOICES.map((option) => (
         <Button
-          key={option ?? "default"}
+          key={option}
           type="button"
           size="sm"
           variant={!isCustom && value === option ? "default" : "outline"}
@@ -34,7 +31,7 @@ export function DelayPicker({
             onChange(option)
           }}
         >
-          {option === undefined ? "Default" : option === 0 ? "No delay" : `${option}s`}
+          {option === 0 ? "No delay" : `${option}s`}
         </Button>
       ))}
       <Button type="button" size="sm" variant={isCustom ? "default" : "outline"} onClick={() => setCustomOpen(true)}>
@@ -46,7 +43,7 @@ export function DelayPicker({
           className="h-8 w-20"
           inputMode="numeric"
           placeholder="secs"
-          value={String(value ?? "")}
+          value={String(value)}
           onCommit={(text) => onChange(Math.min(600, Math.max(0, Number.parseInt(text, 10) || 0)))}
         />
       )}
