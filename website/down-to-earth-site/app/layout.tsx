@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils"
 export const metadata = {
   title: "Down to Earth - Production Timer for Live Rooms",
   description:
-    "Download Down to Earth for macOS and Windows. A production countdown timer and projector controller for live rooms, services, conferences, and event teams.",
+    "Download Down to Earth for macOS and Windows. A production countdown timer, playlist and projector controller for live rooms, services, conferences, and event teams.",
 }
 
 export default function RootLayout({
