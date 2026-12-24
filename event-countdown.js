@@ -4,20 +4,21 @@
  * works out how long is left.
  */
 const TICK_MS = 250;
-const TARGET_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+const TARGET_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
 
 /**
- * A target is a wall-clock time on this computer, "YYYY-MM-DDTHH:mm". Returns
- * it in epoch milliseconds, or null when there is no such moment.
+ * A target is a wall-clock time on this computer, "YYYY-MM-DDTHH:mm:ss". The
+ * seconds may be left out. Returns it in epoch milliseconds, or null when there
+ * is no such moment.
  */
 function parseTarget(target) {
   const match = TARGET_PATTERN.exec(String(target));
   if (!match) return null;
-  const [year, month, day, hour, minute] = match.slice(1).map(Number);
-  const date = new Date(year, month - 1, day, hour, minute);
+  const [year, month, day, hour, minute, second] = match.slice(1).map((part) => Number(part || 0));
+  const date = new Date(year, month - 1, day, hour, minute, second);
   // Date rolls 30 February over into March, so check nothing moved.
   const same = date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
-    && date.getHours() === hour && date.getMinutes() === minute;
+    && date.getHours() === hour && date.getMinutes() === minute && date.getSeconds() === second;
   return same ? date.getTime() : null;
 }
 

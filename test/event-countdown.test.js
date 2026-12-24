@@ -23,7 +23,8 @@ const run = (t, ms) => {
 
 test('reads a wall-clock time, and refuses moments that do not exist', () => {
   assert.equal(parseTarget('2026-12-25T00:00'), new Date(2026, 11, 25).getTime());
-  for (const bad of ['2027-02-30T10:00', '2027-01-01T24:00', '2027-01-01', '', null]) {
+  assert.equal(parseTarget('2026-12-31T23:59:45'), new Date(2026, 11, 31, 23, 59, 45).getTime());
+  for (const bad of ['2027-01-01T00:00:60', '2027-02-30T10:00', '2027-01-01T24:00', '2027-01-01', '', null]) {
     assert.equal(parseTarget(bad), null, String(bad));
   }
 });

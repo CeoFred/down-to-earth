@@ -15,7 +15,7 @@ A new **Countdown** tab in the controller.
 | Section | Holds |
 | --- | --- |
 | Saved countdowns | List with add, edit, delete and **Go live**. One is live at a time. |
-| When | Calendar and time picker. Past moments cannot be chosen. |
+| When | A calendar and an hours, minutes and seconds picker. Past moments cannot be chosen. |
 | Words | A label, placed above or below the numbers. |
 | Look | Background, font, colors and text sizes, separate from the main timer's. |
 | At zero | What to show (below). |

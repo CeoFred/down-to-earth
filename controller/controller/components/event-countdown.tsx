@@ -5,6 +5,7 @@ import { Broadcast, Copy, Play, Plus, Power, Stop, Trash } from "@phosphor-icons
 
 import { BackgroundSettings, defaultBackground } from "@/components/background-settings"
 import { CommitInput } from "@/components/commit-input"
+import { DateTimePicker } from "@/components/date-time-picker"
 import { MediaPicker } from "@/components/media-picker"
 import { TextSize } from "@/components/text-size"
 import { Badge } from "@/components/ui/badge"
@@ -17,7 +18,6 @@ import { Switch } from "@/components/ui/switch"
 import {
   formatRemaining,
   newEventItem,
-  toTarget,
   type AtZero,
   type EventApi,
   type EventItem,
@@ -292,13 +292,12 @@ export function EventCountdown({ api, media, saved, view, status, mainDisplayId,
               <CommitInput aria-label="Name" value={item.name} onCommit={(name) => change({ name })} />
             </Field>
             <Field label={isRemote ? "Date and time on the host computer" : "Date and time"}>
-              <CommitInput
-                type="datetime-local"
-                aria-label="Date and time"
-                // Another device may be in another time zone, so only the host can judge there.
-                min={isRemote ? undefined : toTarget(new Date())}
+              <DateTimePicker
+                label="Date and time"
                 value={item.target}
-                onCommit={(target) => change({ target })}
+                // Another device may be in another time zone, so only the host can judge there.
+                allowPast={isRemote}
+                onChange={(target) => change({ target })}
               />
             </Field>
             <Field label="Words">

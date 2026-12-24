@@ -25,7 +25,7 @@ export type AtZero = {
 export type EventItem = {
   id: string
   name: string
-  /** A wall-clock time on the host: "YYYY-MM-DDTHH:mm". */
+  /** A wall-clock time on the host: "YYYY-MM-DDTHH:mm:ss". */
   target: string
   label?: string
   labelPosition?: "above" | "below"
@@ -74,7 +74,7 @@ export function formatRemaining(ms: number) {
 }
 
 export function toTarget(date: Date) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
 // A new countdown starts aimed at the next New Year.
@@ -84,7 +84,7 @@ export function newEventItem(): EventItem {
     // randomUUID is missing on the plain http address other devices use.
     id: `event-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     name: `New Year ${year}`,
-    target: `${year}-01-01T00:00`,
+    target: `${year}-01-01T00:00:00`,
     label: `until ${year}`,
     labelPosition: "above",
   }
