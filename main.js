@@ -1086,6 +1086,7 @@ const timer = createTimerEngine({
   onUpdate: () => broadcast('timer:update', getTimerState()),
   onFinished: () => broadcast('timer:finished', {}),
   onStart: announcePlaylistItem,
+  onAdvance: (item) => setProjectorNotes(item.notes || ""),
   onRunningChange: updateProjectorKeepAlive,
 });
 
