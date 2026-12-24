@@ -18,6 +18,21 @@
 - macOS universal: `npm run release:mac:universal`.
 - Windows x64: `npm run release:win`.
 
+## Publishing
+
+1. Set the new version: `npm version 1.2.1 --no-git-tag-version`, then commit.
+2. Tag it without a `v` and push the tag: `git tag 1.2.1 && git push origin 1.2.1`.
+3. The Release workflow builds macOS and Windows into a draft GitHub release.
+4. Test the draft's installers, then click **Publish release**. Installed apps find it within 4 hours, or on next launch.
+
+Upload every file the workflow produces; the app reads `latest.yml` and `latest-mac.yml`. To pull a bad release, publish a higher version.
+
+## Updates
+
+- Windows installer (`-setup.exe`): downloads while the timer is idle, installs on "Restart to update" or on quitting.
+- macOS and Windows portable: shows a banner with a download link. macOS self-update needs a Developer ID signature.
+- To try the banner without a build: serve a folder holding a `latest-mac.yml` (or `latest.yml`) with a higher version, then `DTE_UPDATE_FEED_URL=http://localhost:8400 npm start`.
+
 ## Signing
 
 - macOS distribution should use an Apple Developer ID certificate and notarization.

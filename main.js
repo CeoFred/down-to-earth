@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, nativeImage, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeImage, screen, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
@@ -6,6 +6,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const networkAddress = require('network-address');
 const { spawn } = require('child_process');
+const { setupUpdates } = require('./updater');
 // tunnelmole is an ES module, we will dynamic import it in the handler
 
 const APP_NAME = 'Down to Earth';
@@ -29,6 +30,7 @@ if (!app.isPackaged) {
 
 let mainWindow = null;
 let projectorWindow = null;
+let updates = null;
 const PROJECTOR_KEEPALIVE_MS = 2000;
 let projectorKeepAlive = null;
 let projectorPinned = false; // pinned = always-on-top window covering an external display
@@ -931,6 +933,7 @@ app.whenReady().then(async () => {
   }
 
   await startRemoteServer();
+  updates = setupUpdates({ app, ipcMain, shell, getMainWindow: () => mainWindow, getTimerState });
   createMainWindow();
   createProjectorWindow();
 
@@ -960,6 +963,7 @@ function broadcast(channel, data) {
 
   // Update Socket.io clients (Remote)
   if (channel === 'timer:update') {
+    updates?.timerChanged();
     io.emit('timer:update', data);
   } else if (channel === 'timer:title') {
     io.emit('timer:title', data);
