@@ -58,6 +58,7 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { UpdateBanner, UpdateCard } from "@/components/updates"
 
 type Appearance = {
   timerSize: string
@@ -957,6 +958,8 @@ export default function Page() {
           </div>
         </header>
 
+        <UpdateBanner />
+
         <Tabs defaultValue="timer" className="grid gap-4">
           <TabsList className="grid w-full grid-cols-3 md:grid-cols-6 lg:w-fit">
             <TabsTrigger value="timer">Timer</TabsTrigger>
@@ -1847,6 +1850,7 @@ export default function Page() {
                   </div>
                 </CardContent>
               </Card>
+              <UpdateCard />
             </div>
           </TabsContent>
         </Tabs>
