@@ -59,6 +59,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { UpdateBanner, UpdateCard } from "@/components/updates"
+import { playAlarm, stopAlarm, unlockAudio } from "@/lib/alarm"
 
 type Appearance = {
   timerSize: string
@@ -132,6 +133,7 @@ type ProjectorStatus = {
   displayName?: string
   isExternal?: boolean
   isFullScreen?: boolean
+  onScreen?: boolean
   displayId?: number
   displays?: ProjectorDisplay[]
   allDisplays?: ProjectorDisplay[]
@@ -347,6 +349,16 @@ function buildWrapUp(
 function formatMilestone(seconds: number) {
   if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60}m`
   return `${seconds}s`
+}
+
+function milestoneSpeech(totalSeconds: number) {
+  const mins = Math.floor(totalSeconds / 60)
+  const secs = totalSeconds % 60
+  const parts = [
+    mins ? `${mins} ${mins === 1 ? "minute" : "minutes"}` : "",
+    secs ? `${secs} ${secs === 1 ? "second" : "seconds"}` : "",
+  ].filter(Boolean)
+  return `${parts.join(" ")} remaining`
 }
 
 function parseMilestones(value: string) {
@@ -576,10 +588,22 @@ export default function Page() {
   const [timerRedSec, setTimerRedSec] = useState("30")
   const mutedRef = useRef(muted)
   const configRef = useRef(config)
+  const lastMilestoneRef = useRef<number | null>(null)
 
   useEffect(() => {
     mutedRef.current = muted
+    if (muted) stopAlarm()
   }, [muted])
+
+  useEffect(() => {
+    window.addEventListener("pointerdown", unlockAudio)
+    window.addEventListener("keydown", unlockAudio)
+    return () => {
+      window.removeEventListener("pointerdown", unlockAudio)
+      window.removeEventListener("keydown", unlockAudio)
+      stopAlarm()
+    }
+  }, [])
 
   useEffect(() => {
     configRef.current = config
@@ -597,6 +621,23 @@ export default function Page() {
     window.speechSynthesis.speak(utterance)
   }, [])
 
+  const followTimer = useCallback(
+    (next: TimerState) => {
+      if (!next.isRunning) stopAlarm()
+      if (!next.isRunning || next.isOvertime) {
+        lastMilestoneRef.current = null
+        return
+      }
+
+      const remaining = Math.floor(next.remainingMs / 1000)
+      if (remaining !== lastMilestoneRef.current && configRef.current.settings.milestones?.includes(remaining)) {
+        lastMilestoneRef.current = remaining
+        speak(milestoneSpeech(remaining))
+      }
+    },
+    [speak],
+  )
+
   useEffect(() => {
     let cancelled = false
     let retry: ReturnType<typeof setTimeout> | undefined
@@ -612,6 +653,7 @@ export default function Page() {
       setApi(bridge)
       setConnection(bridge.isRemote ? "Remote" : "Local")
       bridge.onUpdate((nextState) => {
+        followTimer(nextState)
         setState(nextState)
         if (nextState.projectorStatus) setProjectorStatus(nextState.projectorStatus)
         if (nextState.config) {
@@ -630,6 +672,10 @@ export default function Page() {
       bridge.onDevicesUpdate?.(setDevices)
       bridge.onProjectorStatus?.(setProjectorStatus)
       bridge.onSpeak?.(speak)
+      bridge.onFinished?.(() => {
+        if (!mutedRef.current) playAlarm(configRef.current.settings.alarmSound)
+        speak("Time is up")
+      })
       bridge.getState().then((nextState) => {
         if (cancelled) return
         setState(nextState)
@@ -650,7 +696,7 @@ export default function Page() {
       cancelled = true
       if (retry) clearTimeout(retry)
     }
-  }, [speak])
+  }, [speak, followTimer])
 
   const displayTime = state.isOvertime ? `-${formatTime(state.overtimeMs)}` : formatTime(state.remainingMs)
   const progress = useMemo(() => {
@@ -945,6 +991,20 @@ export default function Page() {
               <Badge variant={state.isRunning ? "default" : "secondary"}>
                 {state.isRunning ? "Running" : state.isPaused ? "Paused" : "Idle"}
               </Badge>
+              {projectorStatus.active && (
+                <Badge variant={projectorStatus.isExternal && projectorStatus.onScreen ? "outline" : "destructive"}>
+                  {!projectorStatus.onScreen
+                    ? "Projector hidden"
+                    : projectorStatus.isExternal
+                      ? "Projector on screen"
+                      : "Projector not on external display"}
+                </Badge>
+              )}
+              {projectorStatus.active && !projectorStatus.onScreen && (
+                <Button size="sm" variant="outline" onClick={() => api?.controlProjector?.("focus")}>
+                  Bring to front
+                </Button>
+              )}
             </div>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight">Down to Earth</h1>
             <p className="text-sm text-muted-foreground">Production timer controller</p>
@@ -1698,11 +1758,7 @@ export default function Page() {
                   <Button
                     variant="outline"
                     onClick={() => {
-                      const audio = new Audio()
-                      audio.volume = muted ? 0 : 0.8
-                      audio.src =
-                        "data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVYGAACAgICAgH+Af4B/gH+Af4B/gH+Af4B/gH+Af4CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg"
-                      void audio.play()
+                      if (!muted) playAlarm(config.settings.alarmSound)
                     }}
                   >
                     <BellRinging />
@@ -1763,7 +1819,7 @@ export default function Page() {
                       Reload
                     </Button>
                     <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("focus")}>
-                      Focus
+                      Bring to front
                     </Button>
                   </div>
                   <Separator />
