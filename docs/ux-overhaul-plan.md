@@ -21,6 +21,8 @@ Found while reading the code. These explain several of the reported problems, an
 
 The last row matters most. Remembered logins are pointless until it is fixed.
 
+**Status, 24 December 2026.** `main` already had fixes for the PIN leak, PIN lockout, unlock for Get Attention, the alarm, spoken milestones and quick timers starting the playlist. Phases 0 and 1 cover the rest: title size, slider, copy buttons, notes on auto-advance and the device list. The table above describes the app as it was when this plan was written.
+
 ## 2. Design principles
 
 1. **Change it, it saves.** No Apply or Save Settings buttons. Every change saves at once and confirms with a toast.
