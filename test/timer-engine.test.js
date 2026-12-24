@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { createTimerEngine, getIndexAfterPlaylistChange } = require('../timer-engine');
+const { createTimerEngine } = require('../timer-engine');
 
 const PLAYLIST = [
   { title: 'A', notes: 'first', minutes: 0, seconds: 5 },
@@ -90,12 +90,20 @@ test('a timer outside the playlist never starts it', () => {
   assert.deepStrictEqual(events.advanced, []);
 });
 
-test('the running position follows removals', () => {
-  const [a, b] = PLAYLIST;
-  const c = { title: 'C', minutes: 2, seconds: 0 };
-  assert.strictEqual(getIndexAfterPlaylistChange([a, b, c], [b, c], 2), 1);
-  assert.strictEqual(getIndexAfterPlaylistChange([a, b, c], [a, c], 1), -1);
-  assert.strictEqual(getIndexAfterPlaylistChange([a, b, c], [a, b], 0), 0);
+test('the running item is followed through reorders, removal and undo', () => {
+  const items = ['A', 'B', 'C'].map((id) => ({ id, title: id, minutes: 1, seconds: 0 }));
+  const [a, b, c] = items;
+  const { timer } = setup({ playlists: items });
+  const position = (playlists) => {
+    timer.playlistChanged(playlists);
+    return timer.getState().currentPlaylistIndex;
+  };
+  timer.start(60000, null, 1);
+  assert.strictEqual(position([b, a, c]), 0);
+  assert.strictEqual(position([c, a, b]), 2);
+  assert.strictEqual(position([c, a]), -1);
+  assert.strictEqual(timer.getState().isRunning, true);
+  assert.strictEqual(position([c, b, a]), 1);
 });
 
 test('the start delay holds the countdown, then counts from when it ended', () => {

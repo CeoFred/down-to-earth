@@ -21,25 +21,6 @@ function itemWrapUp(item, defaults) {
   };
 }
 
-// The running item is tracked by position, so follow it when an item is removed.
-function getIndexAfterPlaylistChange(before, after, index) {
-  if (index < 0) return index;
-
-  if (after.length === before.length - 1) {
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    let removed = 0;
-    while (removed < after.length && same(before[removed], after[removed])) removed += 1;
-
-    if (index > removed) return index - 1;
-    if (index === removed) {
-      // With identical neighbours, assume the one that was not running was removed.
-      return index > 0 && same(before[index - 1], before[index]) ? index - 1 : -1;
-    }
-  }
-
-  return index < after.length ? index : -1;
-}
-
 function createTimerEngine({
   getSettings,
   onUpdate = () => {},
@@ -65,6 +46,8 @@ function createTimerEngine({
   };
   let interval = null;
   let endsAt = null;
+  // The running item is followed by id, so reordering cannot switch items.
+  let itemId = null;
   let startsAt = null;
   let overtimeStartedAt = null;
 
@@ -156,6 +139,7 @@ function createTimerEngine({
 
   function start(ms, wrapUp = null, index = -1) {
     state.currentPlaylistIndex = index;
+    itemId = getSettings().playlists?.[index]?.id ?? null;
     if (typeof ms === 'number') {
       state.remainingMs = Math.max(0, ms);
       state.totalMs = Math.max(0, ms);
@@ -213,6 +197,7 @@ function createTimerEngine({
     });
     endsAt = null;
     overtimeStartedAt = null;
+    itemId = null;
     stopTicking();
     onRunningChange();
     onUpdate();
@@ -232,10 +217,12 @@ function createTimerEngine({
     onUpdate();
   }
 
-  // Returns true when the running item's position moved. The caller sends the update.
-  function playlistChanged(before, after) {
+  // Returns true when the running item's position moved. The caller sends the
+  // update. A removed item keeps running at -1, and returns if the removal is undone.
+  function playlistChanged(playlists) {
+    if (itemId === null) return false;
     const previous = state.currentPlaylistIndex;
-    state.currentPlaylistIndex = getIndexAfterPlaylistChange(before, after, previous);
+    state.currentPlaylistIndex = playlists.findIndex((item) => item.id === itemId);
     return state.currentPlaylistIndex !== previous;
   }
 
@@ -250,4 +237,4 @@ function createTimerEngine({
   };
 }
 
-module.exports = { createTimerEngine, getIndexAfterPlaylistChange, ADVANCE_AFTER_MS, TICK_MS };
+module.exports = { createTimerEngine, ADVANCE_AFTER_MS, TICK_MS };

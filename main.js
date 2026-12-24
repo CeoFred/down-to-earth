@@ -9,7 +9,7 @@ const { spawn } = require('child_process');
 const { createNdiOutput } = require('./ndi');
 const { setupUpdates } = require('./updater');
 const { createTimerEngine } = require('./timer-engine');
-const { loadConfigFile, saveConfigFile } = require('./config-store');
+const { loadConfigFile, saveConfigFile, ensureItemIds } = require('./config-store');
 // tunnelmole is an ES module, we will dynamic import it in the handler
 
 const APP_NAME = 'Down to Earth';
@@ -140,11 +140,13 @@ function setProjectorNotes(notes) {
 
 function applySettingsUpdate(settings = {}) {
   const previousActiveMessageId = config.settings.activeMessageId || null;
-  const previousPlaylist = config.settings.playlists || [];
   config.settings = { ...config.settings, ...settings };
 
-  const itemMoved = Array.isArray(settings.playlists)
-    && timer.playlistChanged(previousPlaylist, settings.playlists);
+  let itemMoved = false;
+  if (Array.isArray(settings.playlists)) {
+    config.settings.playlists = ensureItemIds(settings.playlists);
+    itemMoved = timer.playlistChanged(config.settings.playlists);
+  }
 
   if (
     Object.prototype.hasOwnProperty.call(settings, 'messages') ||
@@ -1103,7 +1105,10 @@ const timer = createTimerEngine({
   onUpdate: () => broadcast('timer:update', getTimerState()),
   onFinished: () => broadcast('timer:finished', {}),
   onStart: announcePlaylistItem,
-  onAdvance: (item) => setProjectorNotes(item.notes || ""),
+  onAdvance: (item) => {
+    customTitle = item.title || "";
+    setProjectorNotes(item.notes || "");
+  },
   onRunningChange: updateProjectorKeepAlive,
 });
 
