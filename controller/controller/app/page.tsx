@@ -1094,7 +1094,7 @@ export default function Page() {
         <UpdateBanner />
 
         <Tabs defaultValue="timer" className="grid gap-4">
-          <TabsList className="grid w-full grid-cols-3 md:grid-cols-6 lg:w-fit">
+          <TabsList className="grid h-auto! w-full grid-cols-3 md:grid-cols-6 lg:w-fit">
             <TabsTrigger value="timer">Timer</TabsTrigger>
             <TabsTrigger value="playlist">Playlist</TabsTrigger>
             <TabsTrigger value="messages">Messages</TabsTrigger>
