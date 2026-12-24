@@ -597,6 +597,8 @@ export default function Page() {
   const [authRequired, setAuthRequired] = useState(false)
   const [authError, setAuthError] = useState("")
   const [pinDraft, setPinDraft] = useState("")
+  const [dragMs, setDragMs] = useState<number | null>(null)
+  const [dragStartSeconds, setDragStartSeconds] = useState<number | null>(null)
   const [timerYellowSec, setTimerYellowSec] = useState("60")
   const [timerRedSec, setTimerRedSec] = useState("30")
   const mutedRef = useRef(muted)
@@ -720,6 +722,32 @@ export default function Page() {
     return Math.min(100, Math.max(0, (1 - state.remainingMs / state.totalMs) * 100))
   }, [state.isOvertime, state.remainingMs, state.totalMs])
   const elapsedMs = state.isOvertime ? state.totalMs : Math.max(0, state.totalMs - state.remainingMs)
+  const timerLive = state.isRunning || state.isPaused
+  const draftSeconds = Math.max(0, parseNumber(minutes) * 60 + parseNumber(seconds))
+  // While setting a duration the range is at least an hour, and holds still during a drag.
+  const sliderMax = timerLive
+    ? Math.max(state.totalMs, 1000)
+    : Math.max(1, Math.ceil((dragStartSeconds ?? draftSeconds) / 3600)) * 3600 * 1000
+  const sliderValue = dragMs ?? (timerLive ? elapsedMs : draftSeconds * 1000)
+
+  const moveSlider = (value: number) => {
+    setDragMs(value)
+    if (timerLive) return
+    setDragStartSeconds((current) => current ?? draftSeconds)
+    setMinutes(String(Math.floor(value / 60000)))
+    setSeconds(String(Math.floor(value / 1000) % 60))
+  }
+
+  const releaseSlider = (value: number) => {
+    setDragMs(null)
+    setDragStartSeconds(null)
+    if (!timerLive) return
+    const remainingMs = Math.max(0, state.totalMs - value)
+    // Show the new position now rather than after the reply arrives.
+    setState((current) => ({ ...current, remainingMs, isOvertime: remainingMs === 0, overtimeMs: 0 }))
+    api?.seek?.(remainingMs)
+  }
+
   const playlist = config.settings.playlists || []
   const presets = config.customPresets || []
   const messages = config.settings.messages || []
@@ -1060,16 +1088,23 @@ export default function Page() {
                 <CardContent className="grid gap-4">
                   <div className="rounded-lg border bg-muted/25 p-3">
                     <div className="mb-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                      <span>{formatTime(elapsedMs)} elapsed</span>
-                      <span>{state.totalMs ? formatTime(state.totalMs) : "No timer loaded"}</span>
+                      <span>
+                        {timerLive ? `${formatTime(sliderValue)} elapsed` : `Drag to set the time: ${formatTime(sliderValue)}`}
+                      </span>
+                      <span>
+                        {timerLive ? `${formatTime(Math.max(0, state.totalMs - sliderValue))} left` : formatTime(sliderMax)}
+                      </span>
                     </div>
                     <Slider
-                      value={[elapsedMs]}
+                      className="py-2"
+                      aria-label={timerLive ? "Timer position" : "Timer duration"}
+                      value={[sliderValue]}
                       min={0}
-                      max={Math.max(state.totalMs, 1)}
-                      step={1000}
-                      disabled={!state.totalMs || !api?.seek}
-                      onValueCommit={([value]) => api?.seek?.(Math.max(0, state.totalMs - value))}
+                      max={sliderMax}
+                      step={timerLive ? 1000 : 30000}
+                      disabled={timerLive && !api?.seek}
+                      onValueChange={([value]) => moveSlider(value)}
+                      onValueCommit={([value]) => releaseSlider(value)}
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
