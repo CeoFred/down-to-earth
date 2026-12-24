@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('timerAPI', {
   flash: () => ipcRenderer.invoke('timer:flash'),
   onFlash: (cb) => ipcRenderer.on('timer:flash', () => cb()),
   onSpeak: (cb) => ipcRenderer.on('timer:speak', (_e, data) => cb(data)),
+  onNdiStatus: (cb) => ipcRenderer.on('timer:ndiStatus', (_e, data) => cb(data)),
   onProjectorStatus: (cb) => ipcRenderer.on('timer:projectorStatus', (_e, data) => cb(data)),
   controlProjector: (action, data) => ipcRenderer.invoke('timer:controlProjector', action, data),
   getUpdateState: () => ipcRenderer.invoke('updates:getState'),

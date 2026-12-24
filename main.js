@@ -6,6 +6,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const networkAddress = require('network-address');
 const { spawn } = require('child_process');
+const { createNdiOutput } = require('./ndi');
 const { setupUpdates } = require('./updater');
 // tunnelmole is an ES module, we will dynamic import it in the handler
 
@@ -30,6 +31,7 @@ if (!app.isPackaged) {
 
 let mainWindow = null;
 let projectorWindow = null;
+const ndiOutput = createNdiOutput({ onStatus: (status) => broadcast('timer:ndiStatus', status) });
 let updates = null;
 const PROJECTOR_KEEPALIVE_MS = 2000;
 let projectorKeepAlive = null;
@@ -70,6 +72,7 @@ let config = {
   customPresets: [],
   settings: {
     autoAdvance: false,
+    ndiEnabled: false,
     ttsEnabled: true,
     alarmSound: 'pulse',
     playlists: [],               // The scheduled rundown lineup
@@ -218,6 +221,10 @@ function applySettingsUpdate(settings = {}) {
 
   saveConfig();
   broadcast('timer:configUpdate', config);
+
+  if (Object.prototype.hasOwnProperty.call(settings, 'ndiEnabled')) {
+    ndiOutput.setEnabled(config.settings.ndiEnabled);
+  }
 }
 
 // Initial Load
@@ -335,7 +342,8 @@ io.on('connection', (socket) => {
     socket.emit('timer:state', { 
       remainingMs, totalMs, isRunning, isOvertime, overtimeMs, isPaused, customTitle,
       customNotes, config: getPublicConfig(),
-      projectorStatus: getProjectorStatus() // Add initial hardware status
+      projectorStatus: getProjectorStatus(), // Add initial hardware status
+      ndiStatus: ndiOutput.getStatus()
     });
 
     socket.on('timer:controlProjector', async (action, incomingData) => {
@@ -507,6 +515,7 @@ io.on('connection', (socket) => {
         remainingMs, totalMs, isRunning, isOvertime, overtimeMs, isPaused, customTitle,
         customNotes, config: getClientConfig(),
         projectorStatus: getProjectorStatus(),
+        ndiStatus: ndiOutput.getStatus(),
         currentPlaylistIndex,
         currentTitle: getRunningItemTitle(),
         activeWrapUp,
@@ -721,6 +730,8 @@ function createMainWindow() {
 
     mainWindow.on('closed', () => {
     mainWindow = null;
+    // The hidden NDI window would otherwise keep the app running.
+    ndiOutput.setEnabled(false);
 
     if (projectorWindow) {
       projectorWindow.close();
@@ -936,6 +947,7 @@ app.whenReady().then(async () => {
   updates = setupUpdates({ app, ipcMain, shell, getMainWindow: () => mainWindow, getTimerState });
   createMainWindow();
   createProjectorWindow();
+  ndiOutput.setEnabled(config.settings.ndiEnabled);
 
   // Listen for display changes (e.g. plugging in a monitor)
   screen.on('display-added', handleDisplaysChanged);
@@ -946,6 +958,7 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow();
       createProjectorWindow();
+      ndiOutput.setEnabled(config.settings.ndiEnabled);
     }
   });
 });
@@ -958,6 +971,7 @@ app.on('window-all-closed', () => {
 function broadcast(channel, data) {
   // Update Electron windows (Local)
   BrowserWindow.getAllWindows().forEach((win) => {
+    if (win.isDestroyed()) return;
     win.webContents.send(channel, data);
   });
 
@@ -979,6 +993,8 @@ function broadcast(channel, data) {
   } else if (channel === 'timer:projectorStatus') {
     // Broadcast hardware status to all remote controllers
     io.emit('timer:projectorStatus', data);
+  } else if (channel === 'timer:ndiStatus') {
+    io.emit('timer:ndiStatus', data);
   }
 }
 
@@ -1344,7 +1360,8 @@ ipcMain.handle("timer:getState", () => {
     currentPlaylistIndex,
     currentTitle: getRunningItemTitle(),
     activeWrapUp, // Send current overrides if any
-    projectorStatus: getProjectorStatus()
+    projectorStatus: getProjectorStatus(),
+    ndiStatus: ndiOutput.getStatus()
   };
 });
 
