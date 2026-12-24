@@ -1,5 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Tell the main process when the projector page is covered or uncovered.
+if (window.location.pathname.endsWith('/projector.html')) {
+  const report = () => ipcRenderer.send('projector:visibility', document.visibilityState === 'visible');
+  document.addEventListener('visibilitychange', report);
+  window.addEventListener('DOMContentLoaded', report);
+}
+
 contextBridge.exposeInMainWorld('timerAPI', {
   start: (ms) => ipcRenderer.invoke('timer:start', ms),
   pause: () => ipcRenderer.invoke('timer:pause'),

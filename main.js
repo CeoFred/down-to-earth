@@ -31,8 +31,13 @@ if (!app.isPackaged) {
 let mainWindow = null;
 let projectorWindow = null;
 const ndiOutput = createNdiOutput({ onStatus: (status) => broadcast('timer:ndiStatus', status) });
-const PROJECTOR_FULLSCREEN_KEEPALIVE_MS = 5000;
-let projectorFullscreenKeepAlive = null;
+const PROJECTOR_KEEPALIVE_MS = 2000;
+let projectorKeepAlive = null;
+let projectorPinned = false; // pinned = always-on-top window covering an external display
+let projectorExpanded = true; // pinned windows only: false once the user leaves fullscreen
+let projectorPageVisible = true; // reported by the projector page (false when covered)
+let preferredProjectorDisplayId = null;
+let lastProjectorStatusKey = '';
 
 let timerInterval = null;
 let remainingMs = 0;
@@ -237,6 +242,35 @@ app.on('second-instance', () => {
   }
 });
 
+/* ---------------- PIN PRIVACY ---------------- */
+// Only authenticated controllers may see the security PIN.
+const CONTROLLER_ROOM = 'controllers';
+
+function getPublicConfig() {
+  const { securityPin, ...settings } = config.settings;
+  return { ...config, settings };
+}
+
+/* ---------------- PIN ATTEMPT LIMIT ---------------- */
+// A 4-digit PIN is guessable without a cap. The overall cap covers guessers who
+// switch addresses. Public tunnel visitors may all share one local address.
+const PIN_ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
+const MAX_PIN_FAILURES_PER_IP = 5;
+const MAX_PIN_FAILURES_TOTAL = 20;
+let pinFailures = []; // { ip, at }
+
+function getPinLockoutMs(ip) {
+  const now = Date.now();
+  pinFailures = pinFailures.filter(failure => now - failure.at < PIN_ATTEMPT_WINDOW_MS);
+  const fromIp = pinFailures.filter(failure => failure.ip === ip);
+
+  let blockingFailure = null;
+  if (fromIp.length >= MAX_PIN_FAILURES_PER_IP) blockingFailure = fromIp[0];
+  else if (pinFailures.length >= MAX_PIN_FAILURES_TOTAL) blockingFailure = pinFailures[0];
+
+  return blockingFailure ? blockingFailure.at + PIN_ATTEMPT_WINDOW_MS - now : 0;
+}
+
 /* ---------------- SERVER SETUP ---------------- */
 const preferredPort = 8321;
 const localIp = getLocalIpAddress();
@@ -288,7 +322,8 @@ function broadcastDevices() {
 }
 
 io.on('connection', (socket) => {
-  let authState = false;
+  const isController = () => socket.data.role === 'controller';
+  const getClientConfig = () => (isController() ? config : getPublicConfig());
 
   // 3. Registry Initial Entry (Visible even before login)
   const currentDevice = {
@@ -304,13 +339,13 @@ io.on('connection', (socket) => {
 
     socket.emit('timer:state', { 
       remainingMs, totalMs, isRunning, isOvertime, overtimeMs, isPaused, customTitle,
-      customNotes, config,
+      customNotes, config: getPublicConfig(),
       projectorStatus: getProjectorStatus(), // Add initial hardware status
       ndiStatus: ndiOutput.getStatus()
     });
 
     socket.on('timer:controlProjector', async (action, incomingData) => {
-      if (!authState) return socket.emit('auth:error', 'Authentication required');
+      if (!isController()) return socket.emit('auth:error', 'Authentication required');
       
       const data = incomingData || {};
       console.log(`[Remote] Projector Command: ${action}`, data);
@@ -320,7 +355,7 @@ io.on('connection', (socket) => {
       switch (action) {
         case 'open':
           createProjectorWindow(displayId);
-          updateProjectorFullscreenKeepAlive();
+          updateProjectorKeepAlive();
           success = true;
           break;
         case 'close':
@@ -333,9 +368,8 @@ io.on('connection', (socket) => {
           break;
         case 'fullscreen':
           if (projectorWindow) {
-            const isFull = projectorWindow.isFullScreen();
-            projectorWindow.setFullScreen(!isFull);
-            updateProjectorFullscreenKeepAlive();
+            toggleProjectorFullscreen();
+            updateProjectorKeepAlive();
             broadcastProjectorStatus();
           }
           success = true;
@@ -347,16 +381,14 @@ io.on('connection', (socket) => {
           success = true;
           break;
         case 'focus': // Changed from bringToFront to match renderer
-          if (projectorWindow) {
-            projectorWindow.show();
-            projectorWindow.focus();
-          }
+          bringProjectorToFront();
+          broadcastProjectorStatusIfChanged();
           success = true;
           break;
         case 'setDisplay':
           if (displayId) {
             createProjectorWindow(displayId);
-            updateProjectorFullscreenKeepAlive();
+            updateProjectorKeepAlive();
             success = true;
           }
           break;
@@ -383,17 +415,34 @@ io.on('connection', (socket) => {
     }
 
     // 3. Authentication — check if PIN is required for this client type
-    const isController = (clientType !== 'projector');
-    const pinRequired = isController
+    const role = clientType === 'projector' ? 'projector' : 'controller';
+    const pinRequired = role === 'controller'
       ? config.settings.requirePinController
       : config.settings.requirePinProjector;
 
-    const isSuccess = !pinRequired || (pin === config.settings.securityPin);
+    const ip = socket.handshake.address;
+    const lockoutMs = pinRequired ? getPinLockoutMs(ip) : 0;
+    const isSuccess = !lockoutMs && (!pinRequired || pin === config.settings.securityPin);
+    if (pinRequired && !lockoutMs && !isSuccess && pin) {
+      pinFailures.push({ ip, at: Date.now() });
+    }
+
     if (isSuccess) {
-      authState = true;
+      socket.data.role = role;
       socket.emit('registered', { success: true });
+      if (role === 'controller') {
+        socket.join(CONTROLLER_ROOM);
+        // State fetched before login had no PIN, so send the full config now.
+        socket.emit('timer:configUpdate', config);
+      } else {
+        socket.leave(CONTROLLER_ROOM);
+      }
     } else {
-      socket.emit('registered', { success: false, error: 'Invalid PIN' });
+      const minutes = Math.ceil(lockoutMs / 60000);
+      const error = lockoutMs
+        ? `Too many wrong PIN attempts. Try again in ${minutes} min.`
+        : 'Invalid PIN';
+      socket.emit('registered', { success: false, error });
     }
 
     // 4. Update Auth Status for Monitor
@@ -413,7 +462,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:start', (data) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     
     const ms = (typeof data === 'object' && data !== null) ? data.ms : data;
     const wrapUp = (typeof data === 'object' && data !== null) ? data.wrapUp : null;
@@ -434,27 +483,27 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:pause', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     pauseTimer();
   });
 
   socket.on('timer:resume', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     resumeTimer();
   });
 
   socket.on('timer:reset', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     resetTimer();
   });
 
   socket.on('timer:seek', (ms) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     seekTimer(ms);
   });
 
   socket.on('timer:setTitle', (title) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     customTitle = title || "";
     broadcast("timer:title", { title: customTitle });
   });
@@ -462,13 +511,13 @@ io.on('connection', (socket) => {
   socket.on('timer:getState', (callback) => {
     const state = { 
         remainingMs, totalMs, isRunning, isOvertime, overtimeMs, isPaused, customTitle,
-        customNotes, config,
+        customNotes, config: getClientConfig(),
         projectorStatus: getProjectorStatus(),
         ndiStatus: ndiOutput.getStatus(),
         currentPlaylistIndex,
         currentTitle: getRunningItemTitle(),
         activeWrapUp,
-        authRequired: !authState 
+        authRequired: !socket.data.role 
       };
 
     // 1. Support Socket.io Callback pattern (Modern)
@@ -481,21 +530,21 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:savePreset', (preset) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     config.customPresets.push(preset);
     saveConfig();
     broadcast('timer:configUpdate', config);
   });
 
   socket.on('timer:deletePreset', (id) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     config.customPresets = config.customPresets.filter(p => p.id !== id);
     saveConfig();
     broadcast('timer:configUpdate', config);
   });
 
   socket.on('timer:refreshPin', (callback) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     const newPin = refreshSecurityPin();
     if (typeof callback === 'function') callback(newPin);
   });
@@ -511,26 +560,29 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:flash', () => {
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     broadcast('timer:flash');
   });
 
   socket.on('timer:saveSettings', (settings) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     applySettingsUpdate(settings);
   });
 
   socket.on('timer:setNotes', (notes) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     setProjectorNotes(notes);
   });
 
   socket.on('timer:getDevices', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    // Controllers ask for this while still logging in. An auth:error here would
+    // make them discard the saved PIN, so ignore it; login broadcasts the list.
+    if (!isController()) return;
     socket.emit('timer:devicesUpdate', Array.from(remoteDevices.values()));
   });
 
   socket.on('timer:blockDevice', ({ socketId, deviceId }) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     if (deviceId && !config.settings.blockedDevices.includes(deviceId)) {
       config.settings.blockedDevices.push(deviceId);
       saveConfig();
@@ -545,7 +597,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:unblockDevice', (deviceId) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     if (deviceId) {
       config.settings.blockedDevices = config.settings.blockedDevices.filter(id => id !== deviceId);
       saveConfig();
@@ -555,7 +607,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:startTunnel', async () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     if (activeTunnelProcess) {
       return socket.emit('timer:tunnelResult', { success: true, url: config.tunnelUrl });
     }
@@ -591,7 +643,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:stopTunnel', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     if (activeTunnelProcess) {
       activeTunnelProcess.kill();
       activeTunnelProcess = null;
@@ -686,88 +738,164 @@ function createMainWindow() {
   });
 }
 
-function shouldKeepProjectorFullscreen() {
-  return Boolean(
-    projectorWindow &&
-    !projectorWindow.isDestroyed() &&
-    isRunning &&
-    !isPaused
-  );
+function hasProjectorWindow() {
+  return Boolean(projectorWindow && !projectorWindow.isDestroyed());
 }
 
-function enforceProjectorFullscreen() {
-  if (!shouldKeepProjectorFullscreen()) return;
+function resolveProjectorDisplay(displayId) {
+  const displays = screen.getAllDisplays();
+  const primaryId = screen.getPrimaryDisplay().id;
+  const wanted = displays.find((d) => String(d.id) === String(displayId));
+  return wanted || displays.find((d) => d.id !== primaryId) || displays[0];
+}
 
-  try {
-    if (!projectorWindow.isVisible()) {
-      projectorWindow.show();
-    }
-    if (!projectorWindow.isFullScreen()) {
-      projectorWindow.setFullScreen(true);
-      broadcastProjectorStatus();
-    }
-  } catch (err) {
-    console.error('Unable to keep projector fullscreen:', err);
+// Only external displays are pinned, so the projector never covers the controller.
+function shouldPinOnDisplay(display) {
+  return display.id !== screen.getPrimaryDisplay().id;
+}
+
+function pinProjectorWindow(display) {
+  projectorExpanded = true;
+  projectorWindow.setBounds(display.bounds);
+  projectorWindow.setAlwaysOnTop(true, 'screen-saver');
+  if (process.platform === 'darwin') {
+    projectorWindow.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
+  }
+  projectorWindow.showInactive();
+  projectorWindow.moveTop();
+}
+
+function toggleProjectorFullscreen() {
+  if (!hasProjectorWindow()) return;
+
+  if (!projectorPinned) {
+    projectorWindow.setFullScreen(!projectorWindow.isFullScreen());
+  } else if (projectorExpanded) {
+    const { x, y, width, height } = screen.getDisplayMatching(projectorWindow.getBounds()).bounds;
+    projectorExpanded = false;
+    projectorWindow.setAlwaysOnTop(false);
+    projectorWindow.setBounds({
+      x: x + Math.round(width / 4),
+      y: y + Math.round(height / 4),
+      width: Math.round(width / 2),
+      height: Math.round(height / 2),
+    });
+  } else {
+    pinProjectorWindow(screen.getDisplayMatching(projectorWindow.getBounds()));
   }
 }
 
-function updateProjectorFullscreenKeepAlive() {
-  if (shouldKeepProjectorFullscreen()) {
-    if (!projectorFullscreenKeepAlive) {
-      projectorFullscreenKeepAlive = setInterval(enforceProjectorFullscreen, PROJECTOR_FULLSCREEN_KEEPALIVE_MS);
-      projectorFullscreenKeepAlive.unref?.();
+function bringProjectorToFront() {
+  if (!hasProjectorWindow()) return;
+
+  if (projectorWindow.isMinimized()) projectorWindow.restore();
+  if (projectorPinned) {
+    pinProjectorWindow(screen.getDisplayMatching(projectorWindow.getBounds()));
+  } else {
+    projectorWindow.show();
+    projectorWindow.focus();
+  }
+}
+
+function enforceProjectorPresence() {
+  if (!hasProjectorWindow()) return;
+
+  const timerLive = isRunning && !isPaused;
+
+  try {
+    if (projectorPinned) {
+      const display = screen.getDisplayMatching(projectorWindow.getBounds());
+      if (timerLive && !projectorExpanded) {
+        pinProjectorWindow(display);
+      } else if (projectorExpanded) {
+        if (projectorWindow.isMinimized()) projectorWindow.restore();
+        if (!projectorWindow.isVisible()) projectorWindow.showInactive();
+        const bounds = projectorWindow.getBounds();
+        if (['x', 'y', 'width', 'height'].some((key) => bounds[key] !== display.bounds[key])) {
+          projectorWindow.setBounds(display.bounds);
+        }
+        projectorWindow.moveTop();
+      }
+    } else if (timerLive) {
+      if (!projectorWindow.isVisible()) projectorWindow.show();
+      if (!projectorWindow.isFullScreen()) projectorWindow.setFullScreen(true);
     }
-    enforceProjectorFullscreen();
+  } catch (err) {
+    console.error('Unable to keep projector on screen:', err);
+  }
+
+  broadcastProjectorStatusIfChanged();
+}
+
+function updateProjectorKeepAlive() {
+  if (hasProjectorWindow()) {
+    if (!projectorKeepAlive) {
+      projectorKeepAlive = setInterval(enforceProjectorPresence, PROJECTOR_KEEPALIVE_MS);
+      projectorKeepAlive.unref?.();
+    }
+    enforceProjectorPresence();
     return;
   }
 
-  if (projectorFullscreenKeepAlive) {
-    clearInterval(projectorFullscreenKeepAlive);
-    projectorFullscreenKeepAlive = null;
+  if (projectorKeepAlive) {
+    clearInterval(projectorKeepAlive);
+    projectorKeepAlive = null;
   }
 }
 
-function createProjectorWindow(targetDisplayId = null) {
-  if (projectorWindow && !projectorWindow.isDestroyed()) {
-    if (targetDisplayId) {
-      const displays = screen.getAllDisplays();
-      const target = displays.find(d => d.id.toString() === targetDisplayId.toString());
-      if (target) {
-        projectorWindow.setFullScreen(false);
-        projectorWindow.setBounds(target.bounds);
-        projectorWindow.setFullScreen(true);
-      }
+// takeFocus is false for automatic re-placement, so it never steals focus.
+function createProjectorWindow(targetDisplayId = null, { takeFocus = true } = {}) {
+  if (targetDisplayId) preferredProjectorDisplayId = targetDisplayId;
+
+  const display = resolveProjectorDisplay(preferredProjectorDisplayId);
+  const pin = shouldPinOnDisplay(display);
+
+  // The window type cannot change after creation, so switching between
+  // pinned and unpinned means replacing the window.
+  if (hasProjectorWindow() && projectorPinned !== pin) {
+    const oldWindow = projectorWindow;
+    projectorWindow = null;
+    oldWindow.destroy();
+  }
+
+  if (hasProjectorWindow()) {
+    if (pin) {
+      pinProjectorWindow(display);
+    } else if (takeFocus) {
+      projectorWindow.show();
+      projectorWindow.focus();
     }
-    projectorWindow.show();
-    projectorWindow.focus();
-    updateProjectorFullscreenKeepAlive();
+    updateProjectorKeepAlive();
     broadcastProjectorStatus();
     return;
   }
 
-  const displays = screen.getAllDisplays();
-  let targetDisplay = null;
-  
-  if (targetDisplayId) {
-      targetDisplay = displays.find(d => d.id.toString() === targetDisplayId.toString());
-  }
-  
-  if (!targetDisplay) {
-      targetDisplay = displays.find((d) => d.bounds.x !== 0 || d.bounds.y !== 0) || displays[0];
-  }
+  const { bounds } = display;
+  const pinnedOptions = {
+    // A macOS panel can float over other apps' fullscreen Spaces.
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
+    show: false,
+    enableLargerThanScreen: true, // lets macOS cover the menu bar
+    hasShadow: false,
+    roundedCorners: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+  };
 
-  const bounds = targetDisplay.bounds;
-
-  projectorWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
-    frame: false,               
-    fullscreen: true,          
-    autoHideMenuBar: true,    
+    frame: false,
+    autoHideMenuBar: true,
     backgroundColor: '#000000',
     icon: appIconPath,
+    ...(pin ? pinnedOptions : { fullscreen: true }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -775,23 +903,37 @@ function createProjectorWindow(targetDisplayId = null) {
     },
   });
 
-  projectorWindow.loadFile('projector.html');
+  projectorWindow = win;
+  projectorPinned = pin;
+  projectorExpanded = true;
+  projectorPageVisible = true;
 
-   projectorWindow.once('ready-to-show', () => {
-    projectorWindow.setFullScreen(true);
-    updateProjectorFullscreenKeepAlive();
+  win.loadFile('projector.html');
+
+  win.once('ready-to-show', () => {
+    if (projectorWindow !== win) return;
+    if (pin) pinProjectorWindow(display);
+    else win.setFullScreen(true);
+    updateProjectorKeepAlive();
     broadcastProjectorStatus();
   });
 
-  projectorWindow.on('closed', () => {
+  win.on('closed', () => {
+    if (projectorWindow && projectorWindow !== win) return; // replaced
     projectorWindow = null;
-    updateProjectorFullscreenKeepAlive();
+    updateProjectorKeepAlive();
     broadcastProjectorStatus();
   });
 
   // Track if projector is moved between displays manually (if not in fullscreen)
-  projectorWindow.on('moved', broadcastProjectorStatus);
-  projectorWindow.on('resized', broadcastProjectorStatus);
+  win.on('moved', broadcastProjectorStatus);
+  win.on('resized', broadcastProjectorStatus);
+}
+
+// A monitor was plugged in, unplugged or rearranged.
+function handleDisplaysChanged() {
+  if (hasProjectorWindow()) createProjectorWindow(null, { takeFocus: false });
+  broadcastProjectorStatus();
 }
 
 app.whenReady().then(async () => {
@@ -805,9 +947,9 @@ app.whenReady().then(async () => {
   ndiOutput.setEnabled(config.settings.ndiEnabled);
 
   // Listen for display changes (e.g. plugging in a monitor)
-  screen.on('display-added', broadcastProjectorStatus);
-  screen.on('display-removed', broadcastProjectorStatus);
-  screen.on('display-metrics-changed', broadcastProjectorStatus);
+  screen.on('display-added', handleDisplaysChanged);
+  screen.on('display-removed', handleDisplaysChanged);
+  screen.on('display-metrics-changed', handleDisplaysChanged);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -838,7 +980,8 @@ function broadcast(channel, data) {
   } else if (channel === 'timer:finished') {
     io.emit('timer:finished', data);
   } else if (channel === 'timer:configUpdate') {
-    io.emit('timer:configUpdate', data);
+    io.to(CONTROLLER_ROOM).emit('timer:configUpdate', data);
+    io.except(CONTROLLER_ROOM).emit('timer:configUpdate', getPublicConfig());
   } else if (channel === 'timer:notes') {
     io.emit('timer:notes', data);
   } else if (channel === 'timer:flash') {
@@ -881,6 +1024,7 @@ function getProjectorStatus() {
       displayName: "Disconnected",
       isExternal: false,
       isFullScreen: false,
+      onScreen: false,
       displays,
       allDisplays: displays
     };
@@ -894,7 +1038,11 @@ function getProjectorStatus() {
     return {
       active: true,
       isExternal,
-      isFullScreen: projectorWindow.isFullScreen(),
+      isFullScreen: projectorPinned ? projectorExpanded : projectorWindow.isFullScreen(),
+      onScreen: projectorWindow.isVisible()
+        && !projectorWindow.isMinimized()
+        && projectorPageVisible
+        && (!projectorPinned || projectorExpanded),
       displayName: currentDisplayInfo?.label || currentDisplay.label || `Display ${currentDisplay.id}`,
       displayId: currentDisplay.id,
       displays,
@@ -916,8 +1064,19 @@ function getProjectorStatus() {
 
 function broadcastProjectorStatus() {
   const status = getProjectorStatus();
+  lastProjectorStatusKey = JSON.stringify(status);
   broadcast('timer:projectorStatus', status);
 }
+
+function broadcastProjectorStatusIfChanged() {
+  if (JSON.stringify(getProjectorStatus()) !== lastProjectorStatusKey) broadcastProjectorStatus();
+}
+
+ipcMain.on('projector:visibility', (event, visible) => {
+  if (!hasProjectorWindow() || event.sender !== projectorWindow.webContents) return;
+  projectorPageVisible = Boolean(visible);
+  broadcastProjectorStatusIfChanged();
+});
 
 function requestSpeech(text) {
   const phrase = String(text || '').trim();
@@ -936,14 +1095,14 @@ function announcePlaylistItem(index) {
 function refreshSecurityPin() {
   const newPin = Math.floor(1000 + Math.random() * 9000).toString();
   config.settings.securityPin = newPin;
+  pinFailures = [];
   saveConfig();
 
   io.sockets.sockets.forEach((socket) => {
     const dev = remoteDevices.get(socket.id);
     if (!dev) return;
 
-    const isController = dev.clientType === 'controller';
-    const pinRequired = isController
+    const pinRequired = socket.data.role === 'controller'
       ? config.settings.requirePinController
       : config.settings.requirePinProjector;
 
@@ -1015,7 +1174,8 @@ function runTimerInterval() {
       broadcast('timer:finished', {});
     }
 
-    if (isOvertime && config.settings.autoAdvance && overtimeMs >= 10000) {
+    // Only a playlist item has a "next". A manual timer keeps counting overtime.
+    if (isOvertime && config.settings.autoAdvance && currentPlaylistIndex >= 0 && overtimeMs >= 10000) {
       processAutoAdvance();
       return;
     }
@@ -1077,7 +1237,7 @@ function startTimer(ms, wrapUpOverride = null, index = -1) {
   isRunning = true;
   isPaused = false;
   runTimerInterval();
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
   announcePlaylistItem(currentPlaylistIndex);
 }
 
@@ -1088,7 +1248,7 @@ function pauseTimer() {
   countdownEndsAt = null;
   overtimeStartedAt = null;
   clearInterval(timerInterval);
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
   broadcast('timer:update', getTimerState());
 }
 
@@ -1105,7 +1265,7 @@ function resumeTimer() {
     overtimeStartedAt = null;
   }
   runTimerInterval();
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
 }
 
 function resetTimer() {
@@ -1120,7 +1280,7 @@ function resetTimer() {
   countdownEndsAt = null;
   overtimeStartedAt = null;
   clearInterval(timerInterval);
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
   broadcast('timer:update', getTimerState());
 }
 
@@ -1145,7 +1305,7 @@ function seekTimer(ms) {
       overtimeStartedAt = null;
     }
   }
-  updateProjectorFullscreenKeepAlive();
+  updateProjectorKeepAlive();
   broadcast('timer:update', getTimerState());
 }
 
@@ -1230,7 +1390,7 @@ ipcMain.handle('timer:controlProjector', (event, action, data) => {
   
   if (action === 'open') {
     createProjectorWindow(displayId);
-    updateProjectorFullscreenKeepAlive();
+    updateProjectorKeepAlive();
     return true;
   }
 
@@ -1247,21 +1407,21 @@ ipcMain.handle('timer:controlProjector', (event, action, data) => {
       projectorWindow.close();
       return true;
     case 'fullscreen':
-      const isFull = projectorWindow.isFullScreen();
-      projectorWindow.setFullScreen(!isFull);
-      updateProjectorFullscreenKeepAlive();
+      toggleProjectorFullscreen();
+      updateProjectorKeepAlive();
       broadcastProjectorStatus();
       return true;
     case 'reload':
       projectorWindow.reload();
       return true;
     case 'focus':
-      projectorWindow.focus();
+      bringProjectorToFront();
+      broadcastProjectorStatusIfChanged();
       return true;
     case 'setDisplay':
       if (displayId) {
           createProjectorWindow(displayId);
-          updateProjectorFullscreenKeepAlive();
+          updateProjectorKeepAlive();
           return true;
       }
       break;
