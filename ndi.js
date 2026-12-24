@@ -1,20 +1,25 @@
 /**
- * NDI output: renders the projector page offscreen and sends it over the network,
- * independently of the physical projector window.
+ * NDI output: renders a page offscreen and sends it over the network,
+ * independently of any physical window. Each output needs its own source name
+ * and session partition.
  */
 const path = require('path');
 const { BrowserWindow, screen } = require('electron');
 
-const SOURCE_NAME = 'Down to Earth';
 const WIDTH = 1920;
 const HEIGHT = 1080;
 const FRAME_RATE = 30;
 const STATUS_POLL_MS = 1000;
 
-function createNdiOutput({ onStatus }) {
+function createNdiOutput({
+  onStatus,
+  sourceName = 'Down to Earth',
+  page = 'projector.html',
+  partition = 'ndi-output',
+}) {
   let wanted = false;
   let session = null;
-  let status = { enabled: false, sending: false, receivers: 0, sourceName: SOURCE_NAME, error: null };
+  let status = { enabled: false, sending: false, receivers: 0, sourceName, error: null };
   let queue = Promise.resolve();
 
   function setStatus(patch) {
@@ -64,8 +69,8 @@ function createNdiOutput({ onStatus }) {
         nodeIntegration: false,
         backgroundThrottling: false,
         offscreen: true,
-        // Its own session, so this zoom never reaches the physical projector.
-        partition: 'ndi-output',
+        // Its own session, so this zoom never reaches a physical window.
+        partition,
       },
     });
 
@@ -88,7 +93,7 @@ function createNdiOutput({ onStatus }) {
     win.webContents.on('render-process-gone', () => {
       if (!current.stopped) win.webContents.reload();
     });
-    win.loadFile(path.join(__dirname, 'projector.html'));
+    win.loadFile(path.join(__dirname, page));
     return win;
   }
 
@@ -104,7 +109,7 @@ function createNdiOutput({ onStatus }) {
         frame: null,
         fourCC: grandi.FourCC.BGRX,
         progressive: grandi.FrameType.Progressive,
-        sender: await grandi.send({ name: SOURCE_NAME, clockVideo: true, clockAudio: false }),
+        sender: await grandi.send({ name: sourceName, clockVideo: true, clockAudio: false }),
       };
       session = current;
       current.window = createRenderWindow(current);
