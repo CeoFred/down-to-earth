@@ -8,6 +8,7 @@ function createStage({ playBeep, fitText }) {
   let preview = null;
   let closing = false;
   let lastSecond = null;
+  let fittedFor = '';
 
   // Short transitions give the middle act whatever the other two leave over.
   function actFor({ remainingMs, totalMs, ended }) {
@@ -17,15 +18,22 @@ function createStage({ playBeep, fitText }) {
     return elapsed < Math.min(3000, totalMs * 0.3) ? 'timeup' : 'next';
   }
 
+  // Letters land one by one, but a line only ever breaks between words.
   function spellOut(element, text) {
-    element.replaceChildren(
-      ...[...text].map((letter, index) => {
-        const span = document.createElement('span');
-        span.textContent = letter === ' ' ? '\u00a0' : letter;
-        span.style.animationDelay = `${0.15 + index * 0.05}s`;
-        return span;
-      }),
-    );
+    let index = 0;
+    const words = String(text).split(' ').map((word) => {
+      const group = document.createElement('span');
+      group.append(
+        ...[...word].map((letter) => {
+          const span = document.createElement('span');
+          span.textContent = letter;
+          span.style.animationDelay = `${0.15 + index++ * 0.05}s`;
+          return span;
+        }),
+      );
+      return group;
+    });
+    element.replaceChildren(...words.flatMap((word, at) => (at ? [' ', word] : [word])));
   }
 
   function hide() {
@@ -61,13 +69,13 @@ function createStage({ playBeep, fitText }) {
       act = nextAct;
       if (nextAct === 'timeup') spellOut(byId('stage-message'), settings.timeUpMessage ?? "Time's up");
       if (nextAct === 'end') spellOut(byId('stage-message'), settings.endMessage || 'The end');
-      fitText(byId('stage-message'), 24);
+      fitText(byId('stage-message'));
     }
 
     const titleElement = byId('stage-title');
     const nextTitle = next?.title || 'Next item';
     if (titleElement.textContent !== nextTitle) titleElement.textContent = nextTitle;
-    if (act === 'next' || act === 'handover') fitText(titleElement, 24);
+    if (act === 'next' || act === 'handover') fitText(titleElement);
   }
 
   function stopPreview() {
@@ -90,6 +98,14 @@ function createStage({ playBeep, fitText }) {
     };
     preview = setInterval(step, 100);
     step();
+  }
+
+  // After the screen changes size.
+  function refit() {
+    const key = `${window.innerWidth}x${window.innerHeight}`;
+    if (key === fittedFor) return;
+    fittedFor = key;
+    if (act) [byId('stage-message'), byId('stage-title')].forEach(fitText);
   }
 
   const playPreview = (config) =>
@@ -207,6 +223,7 @@ function createStage({ playBeep, fitText }) {
     stopPreview,
     isPreviewing: () => Boolean(preview),
     renderRundown,
+    refit,
     getAttention,
   };
 }

@@ -138,13 +138,10 @@ window.addEventListener('DOMContentLoaded', async () => {
     let fitRaf = null;
     let wasOvertime = false;
     let showHadEnded = null;
-    let fittedTimeLength = 0;
 
     const stage = createStage({
       playBeep: (freq, duration) => playBeep(freq, duration),
-      fitText: (element, minPx) => {
-        if (element.textContent.trim()) fitTextToBox(element, { parent: element, minPx });
-      },
+      fitText: (element) => window.DTELayout.fitBlock(element),
     });
 
     const backdrop = createBackdrop();
@@ -227,24 +224,11 @@ window.addEventListener('DOMContentLoaded', async () => {
         second: '2-digit', 
         hour12: true 
       });
-    }
-
-    // Shrinks the digits when they would run off the screen, as with H:MM:SS.
-    function fitTimeText() {
-      if (!timeDisplay || timeDisplay.offsetParent === null) return;
-      fittedTimeLength = timeDisplay.textContent.length;
-      timeDisplay.style.fontSize = '';
-      const focusScale = document.body.classList.contains('focus-timer') ? 1.15 : 1;
-      const maxWidth = (window.innerWidth * 0.94) / focusScale;
-      const width = timeDisplay.scrollWidth;
-      if (width <= maxWidth) return;
-      const basePx = parseFloat(getComputedStyle(timeDisplay).fontSize);
-      timeDisplay.style.fontSize = `${Math.floor(basePx * (maxWidth / width))}px`;
+      scheduleLayoutFit();
     }
 
     function setTimeHTML(html) {
       timeDisplay.innerHTML = html;
-      if (timeDisplay.textContent.length !== fittedTimeLength) fitTimeText();
     }
 
     // The 3, 2, 1 before a delayed timer starts. Silent.
@@ -276,7 +260,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       showHadEnded = Boolean(showEnded);
       if (transition) stage.show(transition, config, currentPlaylistIndex);
       else if (!stage.isPreviewing()) stage.hide();
-      if (stage.renderRundown(config, currentPlaylistIndex ?? -1, !transition && !isStarting)) scheduleLayoutFit();
+      stage.renderRundown(config, currentPlaylistIndex ?? -1, !transition && !isStarting);
 
       if (isOvertime) {
         if (titleEl) titleEl.style.display = 'none';
@@ -303,7 +287,6 @@ window.addEventListener('DOMContentLoaded', async () => {
         if (titleEl) {
           titleEl.style.display = vis.showTitle && !isStarting ? 'block' : 'none';
           if (currentTitle !== undefined) titleEl.textContent = currentTitle;
-          scheduleLayoutFit();
         }
         if (timerStack) timerStack.style.display = (vis.showTimer || vis.showClock) ? 'flex' : 'none';
         label.style.display = vis.showTimer ? 'block' : 'none';
@@ -357,6 +340,7 @@ window.addEventListener('DOMContentLoaded', async () => {
           setSegments(0, 1, wrapUp);
         }
       }
+      scheduleLayoutFit();
     }
 
     function updateNotes(notes) {
@@ -402,85 +386,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    function parsePixelValue(value) {
-      const parsed = parseFloat(value);
-      return Number.isFinite(parsed) ? parsed : 0;
-    }
-
-    function fitTextToBox(el, options = {}) {
-      if (!el || el.offsetParent === null) return;
-
-      const parent = options.parent || el.parentElement;
-      if (!parent) return;
-
-      el.style.fontSize = '';
-      const computed = getComputedStyle(el);
-      const basePx = parsePixelValue(computed.fontSize);
-      if (!basePx) return;
-
-      const minPx = options.minPx || 18;
-      const maxPx = options.maxPx || basePx;
-      const parentStyle = getComputedStyle(parent);
-      const widthPadding = parsePixelValue(parentStyle.paddingLeft) + parsePixelValue(parentStyle.paddingRight);
-      const heightPadding = parsePixelValue(parentStyle.paddingTop) + parsePixelValue(parentStyle.paddingBottom);
-      const maxWidth = Math.max(1, parent.clientWidth - widthPadding);
-      const maxHeight = Math.max(1, (options.maxHeight || parent.clientHeight) - heightPadding);
-
-      let low = minPx;
-      let high = Math.min(maxPx, basePx);
-      let best = low;
-
-      for (let i = 0; i < 14; i++) {
-        const mid = (low + high) / 2;
-        el.style.fontSize = `${mid}px`;
-
-        const fitsWidth = el.scrollWidth <= maxWidth + 1;
-        const fitsHeight = el.scrollHeight <= maxHeight + 1;
-
-        if (fitsWidth && fitsHeight) {
-          best = mid;
-          low = mid;
-        } else {
-          high = mid;
-        }
-      }
-
-      el.style.fontSize = `${Math.floor(best * 10) / 10}px`;
-    }
-
-    function fitTitleText() {
-      const title = document.getElementById('title');
-      if (!title || title.offsetParent === null || title.textContent.trim() === '') return;
-      const maxHeightRatio = document.body.classList.contains('has-notes') ? 0.32 : 0.48;
-      fitTextToBox(title, {
-        parent: document.querySelector('.content-wrapper') || title,
-        maxHeight: window.innerHeight * maxHeightRatio,
-        minPx: 20
-      });
-    }
-
-    function fitNotesText() {
-      const content = document.getElementById('notes-content');
-      const container = document.getElementById('notes-container');
-      if (!content || !container || !container.classList.contains('active')) return;
-      fitTextToBox(content, {
-        parent: container,
-        minPx: 18
-      });
-    }
-
-    function fitProjectorLayout() {
-      fitTimeText();
-      fitTitleText();
-      fitNotesText();
-    }
-
     function scheduleLayoutFit() {
       if (fitRaf) cancelAnimationFrame(fitRaf);
       fitRaf = requestAnimationFrame(() => {
         fitRaf = null;
-        fitProjectorLayout();
-        setTimeout(fitProjectorLayout, 80);
+        window.DTELayout.fitScreen();
+        // The transition screen is sized when it is shown, so redo it too.
+        stage.refit();
       });
     }
 
@@ -518,7 +430,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (settings.appearance) {
         const app = settings.appearance;
         const root = document.documentElement;
-        const size = (key) => window.DTETextSize.sizeToCss(key, app[key]);
+        const size = (key) => window.DTELayout.boxed(window.DTETextSize.sizeToCss(key, app[key]));
         backdrop.apply(app.background, mediaBase());
         root.style.setProperty('--timer-size', size('timerSize'));
         root.style.setProperty('--timer-color', app.timerColor);
@@ -531,7 +443,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         root.style.setProperty('--notes-font', resolveFontStack(app.notesFont, 'Outfit'));
         root.style.setProperty('--bar-color', app.barColor);
         root.style.setProperty('--bar-height', size('barHeight'));
-        root.style.setProperty('--clock-size', size('clockSize') || '17vh');
+        root.style.setProperty('--clock-size', size('clockSize'));
         root.style.setProperty('--clock-color', app.clockColor || 'rgba(255,255,255,0.83)');
       }
       
@@ -628,8 +540,20 @@ window.addEventListener('DOMContentLoaded', async () => {
     render(state);
     if (state.attention) stage.getAttention({ ...state.attention, sound: false });
     scheduleLayoutFit();
-    window.addEventListener('resize', scheduleLayoutFit);
-    window.addEventListener('orientationchange', scheduleLayoutFit);
+    const resize = () => {
+      window.DTELayout.setScreenUnits();
+      scheduleLayoutFit();
+    };
+    window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', resize);
+    resize();
+
+    // Keeps a phone or tablet from dimming. Browsers only offer this on secure
+    // or local addresses, so not on a plain network link.
+    const keepAwake = () => navigator.wakeLock?.request('screen').catch(() => {});
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && keepAwake());
+    document.addEventListener('pointerdown', keepAwake);
+    keepAwake();
     if (document.fonts?.ready) {
       document.fonts.ready.then(scheduleLayoutFit).catch(() => {});
     }

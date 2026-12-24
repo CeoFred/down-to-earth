@@ -170,7 +170,7 @@ Three themes (Cinematic, Bold, Minimal), a Preview button, and a reduced-motion 
 - One layout engine that sizes every element against the screen box, replacing the fixed `vw` and pixel minimums.
 - Nothing clips with hours, long titles, long notes and the clock all on.
 - Checked at 320×568, 568×320, 768×1024, 1280×720, 1920×1080, 3440×1440 and 1080×1920, including rotation and notched phones.
-- A "keep screen awake" request on phones, where the browser allows it over plain HTTP.
+- A "keep screen awake" request on phones. Browsers only offer this on secure or local addresses, so it works over the public tunnel but not over a plain Wi-Fi link.
 
 ## 4. Testing
 
