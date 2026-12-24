@@ -1,6 +1,6 @@
 # Event countdown: design
 
-Status: draft for review, 24 December 2026. No code written yet.
+Status: step 1 of the build order is done, 24 December 2026. The rest is not built.
 
 ## Goal
 
@@ -86,9 +86,20 @@ Pictures and videos use the existing upload store (images up to 20 MB, MP4 or We
 
 | Risk | Handling |
 | --- | --- |
-| Two 1080p30 NDI streams may overload the computer. Not measured. | Measure in step 1 on the show computer. Fall back to a lower frame rate for the countdown. |
+| Two 1080p30 NDI streams may overload the computer. Measured on the development computer only (below). | Repeat on the show computer. Fall back to a lower frame rate for the countdown. |
 | NDI carries no sound, so an at-zero video is silent there. | State it in the tab. Sound plays only from the display window. |
 | Moving the window logic could break the main projector, which the tests do not cover. | Do it as its own step and check by hand: open, change display, fullscreen, unplug. |
+
+### NDI load, measured
+
+Apple M4 Pro (14 cores), a local receiver on each stream, 30 seconds per run. CPU is the app's processes only, as a percentage of **one** core.
+
+| Page content | One stream | Two streams |
+| --- | --- | --- |
+| Timer on a plain background | 37% | 61% |
+| Timer on an animated background | 38% | 70% |
+
+Every stream held 30 frames a second. Not measured: video backgrounds, display windows open at the same time, a receiver on another computer, and any other computer.
 
 ## Build order
 
