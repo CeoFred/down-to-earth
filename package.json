@@ -15,9 +15,13 @@
     "productName": "Down to Earth",
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "icon": "build/icon",
+    "asarUnpack": [
+      "node_modules/@grandi/**/*"
+    ],
     "files": [
       "main.js",
       "preload.js",
+      "ndi.js",
       "controller/controller/out/**/*",
       "build/icon.png",
       "build/icon.icns",
@@ -38,7 +42,13 @@
         "zip"
       ],
       "icon": "build/icon.icns",
-      "category": "public.app-category.productivity"
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Down to Earth uses your local network for remote control and NDI video output.",
+        "NSBonjourServices": [
+          "_ndi._tcp"
+        ]
+      }
     },
     "win": {
       "target": [
@@ -81,6 +91,7 @@
   },
   "dependencies": {
     "express": "^5.2.1",
+    "grandi": "^2.0.2",
     "network-address": "^1.1.2",
     "qrcode": "^1.5.4",
     "socket.io": "^4.8.3"
