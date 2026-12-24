@@ -1,6 +1,6 @@
 # Event countdown: design
 
-Status: step 1 of the build order is done, 24 December 2026. The rest is not built.
+Status: steps 1 and 2 of the build order are done, 24 December 2026. The rest is not built.
 
 ## Goal
 
