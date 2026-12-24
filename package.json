@@ -1,6 +1,6 @@
 {
   "name": "down-to-earth",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "A production countdown timer and projector controller for live rooms, services, and events.",
   "author": {
     "name": "Codemon"
@@ -13,7 +13,7 @@
   "build": {
     "appId": "com.codemon.downtoearth",
     "productName": "Down to Earth",
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Down-to-Earth-${version}-${os}-${arch}.${ext}",
     "icon": "build/icon",
     "asarUnpack": [
       "node_modules/@grandi/**/*"
@@ -22,6 +22,8 @@
       "main.js",
       "preload.js",
       "ndi.js",
+      "updater.js",
+      "update-policy.js",
       "controller/controller/out/**/*",
       "build/icon.png",
       "build/icon.icns",
@@ -58,12 +60,18 @@
       "icon": "build/icon.ico"
     },
     "nsis": {
-      "artifactName": "${productName}-${version}-windows-${arch}-setup.${ext}"
+      "artifactName": "Down-to-Earth-${version}-windows-${arch}-setup.${ext}"
     },
     "portable": {
-      "artifactName": "${productName}-${version}-windows-${arch}-portable.${ext}"
+      "artifactName": "Down-to-Earth-${version}-windows-${arch}-portable.${ext}"
     },
-    "extraResources": []
+    "extraResources": [],
+    "publish": {
+      "provider": "github",
+      "owner": "CeoFred",
+      "repo": "down-to-earth",
+      "vPrefixedTagName": false
+    }
   },
   "scripts": {
     "start": "electron .",
@@ -72,17 +80,18 @@
     "typecheck:controller": "cd controller/controller && pnpm typecheck",
     "lint:controller": "cd controller/controller && pnpm lint",
     "release:check": "npm run typecheck:controller && npm run lint:controller && npm run controller:build",
-    "release:mac": "npm run release:check && electron-builder --mac --arm64",
-    "release:mac:universal": "npm run release:check && electron-builder --mac --universal",
-    "release:win": "npm run release:check && electron-builder --win --x64",
+    "release:mac": "npm run release:check && electron-builder --mac --arm64 --publish never",
+    "release:mac:universal": "npm run release:check && electron-builder --mac --universal --publish never",
+    "release:win": "npm run release:check && electron-builder --win --x64 --publish never",
     "website:dev": "cd website/down-to-earth-site && pnpm dev --hostname 127.0.0.1 --port 3001",
     "website:build": "cd website/down-to-earth-site && pnpm build",
     "website:lint": "cd website/down-to-earth-site && pnpm lint",
     "website:typecheck": "cd website/down-to-earth-site && pnpm typecheck",
-    "dist": "electron-builder",
-    "dist:mac-intel": "electron-builder --mac --x64",
-    "dist:mac-arm": "electron-builder --mac --arm64",
-    "dist:win": "electron-builder --win --x64"
+    "dist": "electron-builder --publish never",
+    "dist:mac-intel": "electron-builder --mac --x64 --publish never",
+    "dist:mac-arm": "electron-builder --mac --arm64 --publish never",
+    "dist:win": "electron-builder --win --x64 --publish never",
+    "test": "node --test test/updates.test.js"
   },
   "devDependencies": {
     "electron": "^39.2.4",
@@ -90,6 +99,7 @@
     "electron-reload": "^2.0.0-alpha.1"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "express": "^5.2.1",
     "grandi": "^2.0.2",
     "network-address": "^1.1.2",
