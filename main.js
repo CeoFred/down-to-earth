@@ -8,6 +8,8 @@ const networkAddress = require('network-address');
 const { spawn } = require('child_process');
 const { createNdiOutput } = require('./ndi');
 const { setupUpdates } = require('./updater');
+const { createTimerEngine } = require('./timer-engine');
+const { loadConfigFile, saveConfigFile } = require('./config-store');
 // tunnelmole is an ES module, we will dynamic import it in the handler
 
 const APP_NAME = 'Down to Earth';
@@ -41,21 +43,10 @@ let projectorPageVisible = true; // reported by the projector page (false when c
 let preferredProjectorDisplayId = null;
 let lastProjectorStatusKey = '';
 
-let timerInterval = null;
-let remainingMs = 0;
-let totalMs = 0; // The duration the timer started with
-let isRunning = false;
-let isOvertime = false;
-let overtimeMs = 0; 
-let isPaused = false;
 let customTitle = "";
 let customNotes = "";
-let activeWrapUp = null; // Current timer's wrap-up overrides
-let currentPlaylistIndex = -1; // Index in config.settings.playlists
 let activeTunnelProcess = null;
 const remoteDevices = new Map();
-let countdownEndsAt = null;
-let overtimeStartedAt = null;
 
 function getLocalIpAddress() {
   try {
@@ -122,63 +113,9 @@ let config = {
   localUrl: "http://" + getLocalIpAddress() + ":8321"
 };
 
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function mergeConfigDefaults(defaultValue, loadedValue) {
-  if (!isPlainObject(defaultValue) || !isPlainObject(loadedValue)) {
-    return loadedValue === undefined ? defaultValue : loadedValue;
-  }
-
-  const merged = { ...defaultValue };
-  for (const [key, value] of Object.entries(loadedValue)) {
-    merged[key] = mergeConfigDefaults(defaultValue[key], value);
-  }
-  return merged;
-}
-
-function migrateFontToOutfit(settings) {
-  const appearance = settings?.appearance;
-  if (!appearance) return;
-
-  const legacySansFonts = new Set(["system-ui", "'Inter'", "Inter"]);
-  if (!appearance.timerFont || appearance.timerFont === "ui-monospace" || legacySansFonts.has(appearance.timerFont)) {
-    appearance.timerFont = "Outfit";
-  }
-  if (!appearance.titleFont || legacySansFonts.has(appearance.titleFont)) {
-    appearance.titleFont = "Outfit";
-  }
-  if (!appearance.notesFont || legacySansFonts.has(appearance.notesFont)) {
-    appearance.notesFont = "Outfit";
-  }
-}
-
 function loadConfig() {
   try {
-    if (fs.existsSync(configPath)) {
-      const data = fs.readFileSync(configPath, 'utf8');
-      const loaded = JSON.parse(data);
-      // Deep merge settings
-      config.settings = mergeConfigDefaults(config.settings, loaded.settings || {});
-      migrateFontToOutfit(config.settings);
-      config.customPresets = loaded.customPresets || [];
-      
-      // MIGRATION: Move top-level playlists to settings.playlists if needed
-      if (loaded.playlists && loaded.playlists.length > 0) {
-        config.settings.playlists = loaded.playlists;
-        saveConfig();
-        console.log("[Migration] Moved playlists into settings.");
-      } else if (!config.settings.playlists) {
-        config.settings.playlists = [];
-      }
-      
-      // Ensure PIN exists
-      if (!config.settings.securityPin) {
-        config.settings.securityPin = Math.floor(1000 + Math.random() * 9000).toString();
-        saveConfig();
-      }
-    }
+    config = loadConfigFile(configPath, config);
   } catch (err) {
     console.error('Error loading config:', err);
   }
@@ -186,7 +123,7 @@ function loadConfig() {
 
 function saveConfig() {
   try {
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    saveConfigFile(configPath, config);
   } catch (err) {
     console.error('Error saving config:', err);
   }
@@ -197,34 +134,13 @@ function setProjectorNotes(notes) {
   broadcast("timer:notes", { notes: customNotes });
 }
 
-// The running item is tracked by position, so follow it when an item is removed.
-function getIndexAfterPlaylistChange(before, after, index) {
-  if (index < 0) return index;
-
-  if (after.length === before.length - 1) {
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    let removed = 0;
-    while (removed < after.length && same(before[removed], after[removed])) removed += 1;
-
-    if (index > removed) return index - 1;
-    if (index === removed) {
-      // With identical neighbours, assume the one that was not running was removed.
-      return index > 0 && same(before[index - 1], before[index]) ? index - 1 : -1;
-    }
-  }
-
-  return index < after.length ? index : -1;
-}
-
 function applySettingsUpdate(settings = {}) {
   const previousActiveMessageId = config.settings.activeMessageId || null;
   const previousPlaylist = config.settings.playlists || [];
   config.settings = { ...config.settings, ...settings };
 
-  const previousIndex = currentPlaylistIndex;
-  if (Array.isArray(settings.playlists)) {
-    currentPlaylistIndex = getIndexAfterPlaylistChange(previousPlaylist, settings.playlists, currentPlaylistIndex);
-  }
+  const itemMoved = Array.isArray(settings.playlists)
+    && timer.playlistChanged(previousPlaylist, settings.playlists);
 
   if (
     Object.prototype.hasOwnProperty.call(settings, 'messages') ||
@@ -247,7 +163,7 @@ function applySettingsUpdate(settings = {}) {
   saveConfig();
   broadcast('timer:configUpdate', config);
   // A paused timer sends no ticks, so push the new position now.
-  if (currentPlaylistIndex !== previousIndex) broadcast('timer:update', getTimerState());
+  if (itemMoved) broadcast('timer:update', getTimerState());
 
   if (Object.prototype.hasOwnProperty.call(settings, 'ndiEnabled')) {
     ndiOutput.setEnabled(config.settings.ndiEnabled);
@@ -366,12 +282,11 @@ io.on('connection', (socket) => {
   remoteDevices.set(socket.id, currentDevice);
   broadcastDevices();
 
-    socket.emit('timer:state', { 
-      remainingMs, totalMs, isRunning, isOvertime, overtimeMs, isPaused, customTitle,
-      customNotes, config: getPublicConfig(),
+    socket.emit('timer:state', getTimerState({
+      config: getPublicConfig(),
       projectorStatus: getProjectorStatus(), // Add initial hardware status
       ndiStatus: ndiOutput.getStatus()
-    });
+    }));
 
     socket.on('timer:controlProjector', async (action, incomingData) => {
       if (!isController()) return socket.emit('auth:error', 'Authentication required');
@@ -508,27 +423,27 @@ io.on('connection', (socket) => {
       broadcast('timer:notes', { notes });
     }
 
-    startTimer(ms, wrapUp, index);
+    timer.start(ms, wrapUp, index);
   });
 
   socket.on('timer:pause', () => {
     if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    pauseTimer();
+    timer.pause();
   });
 
   socket.on('timer:resume', () => {
     if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    resumeTimer();
+    timer.resume();
   });
 
   socket.on('timer:reset', () => {
     if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    resetTimer();
+    timer.reset();
   });
 
   socket.on('timer:seek', (ms) => {
     if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    seekTimer(ms);
+    timer.seek(ms);
   });
 
   socket.on('timer:setTitle', (title) => {
@@ -538,16 +453,12 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:getState', (callback) => {
-    const state = { 
-        remainingMs, totalMs, isRunning, isOvertime, overtimeMs, isPaused, customTitle,
-        customNotes, config: getClientConfig(),
-        projectorStatus: getProjectorStatus(),
-        ndiStatus: ndiOutput.getStatus(),
-        currentPlaylistIndex,
-        currentTitle: getRunningItemTitle(),
-        activeWrapUp,
-        authRequired: !socket.data.role 
-      };
+    const state = getTimerState({
+      config: getClientConfig(),
+      projectorStatus: getProjectorStatus(),
+      ndiStatus: ndiOutput.getStatus(),
+      authRequired: !socket.data.role
+    });
 
     // 1. Support Socket.io Callback pattern (Modern)
     if (typeof callback === 'function') {
@@ -832,6 +743,7 @@ function bringProjectorToFront() {
 function enforceProjectorPresence() {
   if (!hasProjectorWindow()) return;
 
+  const { isRunning, isPaused } = timer.getState();
   const timerLive = isRunning && !isPaused;
 
   try {
@@ -1156,189 +1068,26 @@ function refreshSecurityPin() {
 
 function getTimerState(extra = {}) {
   return {
-    remainingMs,
-    totalMs,
-    isRunning,
-    isOvertime,
-    overtimeMs,
-    isPaused,
+    ...timer.getState(),
     customTitle,
     customNotes,
-    currentPlaylistIndex,
     currentTitle: getRunningItemTitle(),
-    activeWrapUp,
     ...extra
   };
 }
 
-function syncTimerFromClock() {
-  if (!isRunning) return false;
-
-  const now = Date.now();
-  let finishedNow = false;
-
-  if (!isOvertime) {
-    remainingMs = Math.max(0, (countdownEndsAt || now) - now);
-    if (remainingMs <= 0) {
-      remainingMs = 0;
-      isOvertime = true;
-      overtimeStartedAt = countdownEndsAt || now;
-      overtimeMs = Math.max(0, now - overtimeStartedAt);
-      finishedNow = true;
-    }
-  } else {
-    overtimeMs = Math.max(0, now - (overtimeStartedAt || now));
-  }
-
-  return finishedNow;
-}
-
-function runTimerInterval() {
-  clearInterval(timerInterval);
-
-  // Broadcast state immediately so clients don't wait 1s for the first tick
-  broadcast('timer:update', getTimerState());
-
-  timerInterval = setInterval(() => {
-    const finishedNow = syncTimerFromClock();
-    if (finishedNow) {
-      broadcast('timer:finished', {});
-    }
-
-    // Only a playlist item has a "next". A manual timer keeps counting overtime.
-    if (isOvertime && config.settings.autoAdvance && currentPlaylistIndex >= 0 && overtimeMs >= 10000) {
-      processAutoAdvance();
-      return;
-    }
-
-    broadcast('timer:update', getTimerState());
-  }, 250);
-}
-
 function getRunningItemTitle() {
-  if (currentPlaylistIndex >= 0 && config.settings.playlists?.[currentPlaylistIndex]) {
-    return config.settings.playlists[currentPlaylistIndex].title;
-  }
-  return customTitle;
+  const { currentPlaylistIndex } = timer.getState();
+  return config.settings.playlists?.[currentPlaylistIndex]?.title ?? customTitle;
 }
 
-function processAutoAdvance() {
-  const nextIdx = currentPlaylistIndex + 1;
-  const playlists = config.settings.playlists || [];
-  
-  if (nextIdx < playlists.length && config.settings.autoAdvance) {
-    const nextItem = playlists[nextIdx];
-    const itemMs = (nextItem.minutes * 60 + nextItem.seconds) * 1000;
-    
-    let wrapUp = null;
-    if (nextItem.yellowSec || nextItem.redSec) {
-      wrapUp = {
-        yellowMs: (nextItem.yellowSec || 60) * 1000,
-        redMs: (nextItem.redSec || 30) * 1000,
-        flashOnRed: config.settings.wrapUp?.flashOnRed ?? true,
-        flashOnOvertime: config.settings.wrapUp?.flashOnOvertime ?? true,
-        soundOnYellow: config.settings.wrapUp?.soundOnYellow ?? false,
-        soundOnRed: config.settings.wrapUp?.soundOnRed ?? true
-      };
-    }
-    
-    startTimer(itemMs, wrapUp, nextIdx);
-  } else {
-    resetTimer();
-  }
-}
-
-function startTimer(ms, wrapUpOverride = null, index = -1) {
-  currentPlaylistIndex = index;
-  const now = Date.now();
-  if (typeof ms === 'number') {
-    remainingMs = Math.max(0, ms);
-    totalMs = Math.max(0, ms);
-    overtimeMs = 0;
-    isOvertime = false;
-    activeWrapUp = wrapUpOverride;
-  }
-  countdownEndsAt = now + remainingMs;
-  overtimeStartedAt = null;
-  if (remainingMs <= 0) {
-    remainingMs = 0;
-    isOvertime = true;
-    overtimeStartedAt = now;
-  }
-  isRunning = true;
-  isPaused = false;
-  runTimerInterval();
-  updateProjectorKeepAlive();
-  announcePlaylistItem(currentPlaylistIndex);
-}
-
-function pauseTimer() {
-  syncTimerFromClock();
-  isRunning = false;
-  isPaused = true;
-  countdownEndsAt = null;
-  overtimeStartedAt = null;
-  clearInterval(timerInterval);
-  updateProjectorKeepAlive();
-  broadcast('timer:update', getTimerState());
-}
-
-function resumeTimer() {
-  if (isRunning) return; 
-  isRunning = true;
-  isPaused = false;
-  const now = Date.now();
-  if (isOvertime) {
-    overtimeStartedAt = now - overtimeMs;
-    countdownEndsAt = now;
-  } else {
-    countdownEndsAt = now + remainingMs;
-    overtimeStartedAt = null;
-  }
-  runTimerInterval();
-  updateProjectorKeepAlive();
-}
-
-function resetTimer() {
-  isRunning = false;
-  isPaused = false;
-  remainingMs = 0;
-  totalMs = 0;
-  isOvertime = false;
-  overtimeMs = 0;
-  activeWrapUp = null;
-  currentPlaylistIndex = -1;
-  countdownEndsAt = null;
-  overtimeStartedAt = null;
-  clearInterval(timerInterval);
-  updateProjectorKeepAlive();
-  broadcast('timer:update', getTimerState());
-}
-
-function seekTimer(ms) {
-  const targetMs = Number(ms) || 0;
-  if (targetMs <= 0) {
-    remainingMs = 0;
-    isOvertime = true;
-    overtimeMs = Math.abs(targetMs);
-  } else {
-    remainingMs = targetMs;
-    isOvertime = false;
-    overtimeMs = 0;
-  }
-  if (isRunning) {
-    const now = Date.now();
-    if (isOvertime) {
-      countdownEndsAt = now;
-      overtimeStartedAt = now - overtimeMs;
-    } else {
-      countdownEndsAt = now + remainingMs;
-      overtimeStartedAt = null;
-    }
-  }
-  updateProjectorKeepAlive();
-  broadcast('timer:update', getTimerState());
-}
+const timer = createTimerEngine({
+  getSettings: () => config.settings,
+  onUpdate: () => broadcast('timer:update', getTimerState()),
+  onFinished: () => broadcast('timer:finished', {}),
+  onStart: announcePlaylistItem,
+  onRunningChange: updateProjectorKeepAlive,
+});
 
 ipcMain.handle('timer:start', (event, data) => {
   const ms = (typeof data === 'object' && data !== null) ? data.ms : data;
@@ -1350,47 +1099,34 @@ ipcMain.handle('timer:start', (event, data) => {
   if (title) customTitle = title;
   if (notes !== undefined) customNotes = notes;
   
-  startTimer(ms, wrapUp, index);
+  timer.start(ms, wrapUp, index);
 });
 
 ipcMain.handle('timer:pause', () => {
-  pauseTimer();
+  timer.pause();
 });
 
 ipcMain.handle('timer:resume', () => {
-  resumeTimer();
+  timer.resume();
 });
 
 ipcMain.handle('timer:reset', () => {
-  resetTimer();
+  timer.reset();
 });
 
 ipcMain.handle('timer:seek', (event, ms) => {
-  seekTimer(ms);
+  timer.seek(ms);
 });
 
 ipcMain.handle('timer:flash', () => {
   broadcast('timer:flash');
 });
 
-ipcMain.handle("timer:getState", () => {
-  return { 
-    remainingMs, 
-    totalMs, 
-    isRunning, 
-    isOvertime, 
-    overtimeMs, 
-    isPaused, 
-    customTitle, 
-    customNotes, 
-    config,
-    currentPlaylistIndex,
-    currentTitle: getRunningItemTitle(),
-    activeWrapUp, // Send current overrides if any
-    projectorStatus: getProjectorStatus(),
-    ndiStatus: ndiOutput.getStatus()
-  };
-});
+ipcMain.handle("timer:getState", () => getTimerState({
+  config,
+  projectorStatus: getProjectorStatus(),
+  ndiStatus: ndiOutput.getStatus()
+}));
 
 ipcMain.handle("timer:savePreset", (event, preset) => {
   config.customPresets.push(preset);
