@@ -33,6 +33,9 @@
       "ndi.js",
       "output-window.js",
       "event-countdown.js",
+      "event-output.js",
+      "countdown.html",
+      "countdown.js",
       "updater.js",
       "update-policy.js",
       "controller/controller/out/**/*",
@@ -105,7 +108,7 @@
     "dist:mac-intel": "electron-builder --mac --x64 --publish never",
     "dist:mac-arm": "electron-builder --mac --arm64 --publish never",
     "dist:win": "electron-builder --win --x64 --publish never",
-    "test": "node --test test/updates.test.js test/timer-engine.test.js test/config-store.test.js test/duration.test.js test/attention.test.js test/screen-design.test.js test/connect.test.js test/projector-layout.test.js test/output-window.test.js test/event-countdown.test.js"
+    "test": "node --test test/updates.test.js test/timer-engine.test.js test/config-store.test.js test/duration.test.js test/attention.test.js test/screen-design.test.js test/connect.test.js test/projector-layout.test.js test/output-window.test.js test/event-countdown.test.js test/event-output.test.js"
   },
   "devDependencies": {
     "electron": "^39.2.4",

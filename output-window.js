@@ -14,7 +14,9 @@ function getDisplayLabel(display, index, primaryDisplayId) {
 
 /**
  * `isLive` says whether something is running that must stay on screen.
- * `onStatus` receives the window's status whenever it changes.
+ * `onStatus` receives the window's status whenever it changes. `isTaken` says a
+ * display belongs to another output. With `requireDisplay` the window closes
+ * when its display goes, instead of moving to another one.
  */
 function createOutputWindow({
   BrowserWindow,
@@ -23,6 +25,8 @@ function createOutputWindow({
   preload,
   icon,
   isLive = () => false,
+  isTaken = () => false,
+  requireDisplay = false,
   onStatus = () => {},
   platform = process.platform,
 }) {
@@ -40,7 +44,10 @@ function createOutputWindow({
     const displays = screen.getAllDisplays();
     const primaryId = screen.getPrimaryDisplay().id;
     const wanted = displays.find((d) => String(d.id) === String(displayId));
-    return wanted || displays.find((d) => d.id !== primaryId) || displays[0];
+    if (requireDisplay) return wanted;
+    const free = displays.filter((d) => !isTaken(d.id));
+    return free.find((d) => String(d.id) === String(displayId))
+      || free.find((d) => d.id !== primaryId) || free[0] || displays[0];
   }
 
   // Only external displays are pinned, so the output never covers the controller.
@@ -167,6 +174,7 @@ function createOutputWindow({
     if (displayId) preferredDisplayId = displayId;
 
     const display = resolveDisplay(preferredDisplayId);
+    if (!display) return close();
     const shouldPin = shouldPinOnDisplay(display);
 
     // The window type cannot change after creation, so switching between

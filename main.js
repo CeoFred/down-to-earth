@@ -10,6 +10,7 @@ const { createLoginSessions } = require('./login-sessions');
 const { spawn } = require('child_process');
 const { createNdiOutput } = require('./ndi');
 const { createOutputWindow } = require('./output-window');
+const { createEventOutput } = require('./event-output');
 const { setupUpdates } = require('./updater');
 const { createTimerEngine } = require('./timer-engine');
 const { createMediaStore } = require('./media-store');
@@ -39,14 +40,16 @@ if (!app.isPackaged) {
 let mainWindow = null;
 const ndiOutput = createNdiOutput({ onStatus: (status) => broadcast('timer:ndiStatus', status) });
 let updates = null;
+// Electron's screen module cannot be used before the app is ready.
+const lazyScreen = {
+  getAllDisplays: () => screen.getAllDisplays(),
+  getPrimaryDisplay: () => screen.getPrimaryDisplay(),
+  getDisplayMatching: (bounds) => screen.getDisplayMatching(bounds),
+};
 const projector = createOutputWindow({
   BrowserWindow,
-  // Electron's screen module cannot be used before the app is ready.
-  screen: {
-    getAllDisplays: () => screen.getAllDisplays(),
-    getPrimaryDisplay: () => screen.getPrimaryDisplay(),
-    getDisplayMatching: (bounds) => screen.getDisplayMatching(bounds),
-  },
+  screen: lazyScreen,
+  isTaken: (displayId) => eventOutput.occupies(displayId),
   page: path.join(__dirname, 'projector.html'),
   preload: path.join(__dirname, 'preload.js'),
   icon: appIconPath,
@@ -56,6 +59,46 @@ const projector = createOutputWindow({
   },
   onStatus: (status) => broadcast('timer:projectorStatus', status),
 });
+
+// The event countdown has its own window and NDI source.
+const eventWindow = createOutputWindow({
+  BrowserWindow,
+  screen: lazyScreen,
+  page: path.join(__dirname, 'countdown.html'),
+  preload: path.join(__dirname, 'preload.js'),
+  icon: appIconPath,
+  requireDisplay: true,
+  isLive: () => eventOutput.isOnAir(),
+  onStatus: () => broadcastEventStatus(),
+});
+const eventNdi = createNdiOutput({
+  sourceName: 'Down to Earth Countdown',
+  page: 'countdown.html',
+  partition: 'ndi-countdown',
+  onStatus: () => broadcastEventStatus(),
+});
+const eventOutput = createEventOutput({
+  getSaved: () => config.settings.eventCountdown,
+  save: (patch) => {
+    config.settings.eventCountdown = { ...config.settings.eventCountdown, ...patch };
+    const result = saveConfig();
+    broadcast('timer:configUpdate', config);
+    return result;
+  },
+  window: eventWindow,
+  ndi: eventNdi,
+  getMainDisplayId: () => (projector.exists() ? projector.getStatus().displayId : null),
+  getHostUrl: () => config.hostUrl,
+  onView: (view) => broadcast('event:update', view),
+});
+
+function getEventStatus() {
+  return { window: eventWindow.getStatus(), ndi: eventNdi.getStatus() };
+}
+
+function broadcastEventStatus() {
+  broadcast('event:status', getEventStatus());
+}
 
 let customTitle = "";
 let customNotes = "";
@@ -87,6 +130,7 @@ let config = {
     attention: DEFAULT_ATTENTION,
     attentionFavorites: [],
     ndiEnabled: false,
+    eventCountdown: { items: [], liveId: null, displayId: null, ndiEnabled: false },
     ttsEnabled: true,
     alarmSound: 'pulse',
     alarm: { volume: 80, repeat: 1, output: 'controller' },  // output: controller, projector, both
@@ -175,7 +219,9 @@ function setProjectorNotes(notes) {
 
 function applySettingsUpdate(settings = {}) {
   const previousActiveMessageId = config.settings.activeMessageId || null;
-  config.settings = { ...config.settings, ...settings };
+  // The event countdown is only changed through its own, checked, command.
+  const { eventCountdown, ...changes } = settings;
+  config.settings = { ...config.settings, ...changes };
 
   let itemMoved = false;
   if (Array.isArray(settings.playlists)) {
@@ -275,7 +321,10 @@ const CONTROLLER_ROOM = 'controllers';
 
 function getPublicConfig() {
   const { securityPin, ...settings } = config.settings;
-  return { ...config, settings };
+  // Of the saved countdowns, devices that have not unlocked see only the live one.
+  const { items = [], liveId = null } = settings.eventCountdown || {};
+  const eventCountdown = { items: items.filter((item) => item.id === liveId), liveId };
+  return { ...config, settings: { ...settings, eventCountdown } };
 }
 
 /* ---------------- PIN ATTEMPT LIMIT ---------------- */
@@ -369,6 +418,10 @@ expressApp.get('/', (req, res) => {
   }
 });
 
+expressApp.get('/countdown', (request, response) => {
+  response.sendFile(path.join(__dirname, 'countdown.html'));
+});
+
 // Route for remote viewer
 expressApp.get('/projector', (req, res) => {
   res.sendFile(path.join(__dirname, 'projector.html'));
@@ -409,6 +462,10 @@ io.on('connection', (socket) => {
       console.log(`[Remote] Projector Command: ${action}`, data);
       let success = false;
       const displayId = data.displayId;
+
+      if (displayId && (action === 'open' || action === 'setDisplay') && eventOutput.occupies(displayId)) {
+        return socket.emit('timer:controlResult', { action, success: false });
+      }
 
       switch (action) {
         case 'open':
@@ -593,6 +650,10 @@ io.on('connection', (socket) => {
   onChange('timer:savePreset', savePreset);
   onChange('timer:deletePreset', deletePreset);
   onChange('timer:saveSettings', applySettingsUpdate);
+  onChange('event:save', eventOutput.update);
+  onChange('event:output', eventOutput.control);
+  socket.on('event:getState', (reply) => typeof reply === 'function' && reply(eventOutput.getView()));
+  socket.on('event:getStatus', (reply) => typeof reply === 'function' && reply(getEventStatus()));
   onChange('timer:blockDevice', ({ socketId, deviceId }) => blockDevice(socketId, deviceId));
   onChange('timer:unblockDevice', unblockDevice);
 
@@ -768,7 +829,15 @@ function createMainWindow() {
     ndiOutput.setEnabled(false);
 
     projector.close();
+    eventOutput.stop();
   });
+}
+
+// The countdown goes first, so the projector never moves onto a display it keeps.
+function handleDisplaysChanged() {
+  eventWindow.displaysChanged();
+  projector.displaysChanged();
+  broadcastEventStatus();
 }
 
 app.whenReady().then(async () => {
@@ -781,17 +850,19 @@ app.whenReady().then(async () => {
   createMainWindow();
   projector.open();
   ndiOutput.setEnabled(config.settings.ndiEnabled);
+  eventOutput.start();
 
   // Listen for display changes (e.g. plugging in a monitor)
-  screen.on('display-added', () => projector.displaysChanged());
-  screen.on('display-removed', () => projector.displaysChanged());
-  screen.on('display-metrics-changed', () => projector.displaysChanged());
+  screen.on('display-added', handleDisplaysChanged);
+  screen.on('display-removed', handleDisplaysChanged);
+  screen.on('display-metrics-changed', handleDisplaysChanged);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow();
       projector.open();
       ndiOutput.setEnabled(config.settings.ndiEnabled);
+      eventOutput.start();
     }
   });
 });
@@ -830,6 +901,8 @@ function broadcast(channel, data) {
     io.emit('timer:projectorStatus', data);
   } else if (channel === 'timer:network') {
     io.to(CONTROLLER_ROOM).emit('timer:network', data);
+  } else if (channel === 'event:update' || channel === 'event:status') {
+    io.emit(channel, data);
   } else if (channel === 'timer:ndiStatus') {
     io.emit('timer:ndiStatus', data);
   }
@@ -838,7 +911,13 @@ function broadcast(channel, data) {
 /* ---------------- PROJECTOR STATUS MONITORING ---------------- */
 ipcMain.on('projector:visibility', (event, visible) => {
   projector.setPageVisible(event.sender, visible);
+  eventWindow.setPageVisible(event.sender, visible);
 });
+
+ipcMain.handle('event:getState', () => eventOutput.getView());
+ipcMain.handle('event:getStatus', () => getEventStatus());
+ipcMain.handle('event:save', (event, change) => eventOutput.update(change));
+ipcMain.handle('event:output', (event, command) => eventOutput.control(command));
 
 function requestSpeech(text) {
   const phrase = String(text || '').trim();
@@ -1005,7 +1084,8 @@ ipcMain.handle("timer:setNotes", (event, notes) => {
 
 ipcMain.handle('timer:controlProjector', (event, action, data) => {
   const displayId = data?.displayId;
-  
+  if (displayId && (action === 'open' || action === 'setDisplay') && eventOutput.occupies(displayId)) return false;
+
   if (action === 'open') {
     projector.open(displayId);
     projector.keepOnScreen();
