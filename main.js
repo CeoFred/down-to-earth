@@ -1050,7 +1050,8 @@ function runTimerInterval() {
       broadcast('timer:finished', {});
     }
 
-    if (isOvertime && config.settings.autoAdvance && overtimeMs >= 10000) {
+    // Only a playlist item has a "next". A manual timer keeps counting overtime.
+    if (isOvertime && config.settings.autoAdvance && currentPlaylistIndex >= 0 && overtimeMs >= 10000) {
       processAutoAdvance();
       return;
     }
