@@ -197,9 +197,34 @@ function setProjectorNotes(notes) {
   broadcast("timer:notes", { notes: customNotes });
 }
 
+// The running item is tracked by position, so follow it when an item is removed.
+function getIndexAfterPlaylistChange(before, after, index) {
+  if (index < 0) return index;
+
+  if (after.length === before.length - 1) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    let removed = 0;
+    while (removed < after.length && same(before[removed], after[removed])) removed += 1;
+
+    if (index > removed) return index - 1;
+    if (index === removed) {
+      // With identical neighbours, assume the one that was not running was removed.
+      return index > 0 && same(before[index - 1], before[index]) ? index - 1 : -1;
+    }
+  }
+
+  return index < after.length ? index : -1;
+}
+
 function applySettingsUpdate(settings = {}) {
   const previousActiveMessageId = config.settings.activeMessageId || null;
+  const previousPlaylist = config.settings.playlists || [];
   config.settings = { ...config.settings, ...settings };
+
+  const previousIndex = currentPlaylistIndex;
+  if (Array.isArray(settings.playlists)) {
+    currentPlaylistIndex = getIndexAfterPlaylistChange(previousPlaylist, settings.playlists, currentPlaylistIndex);
+  }
 
   if (
     Object.prototype.hasOwnProperty.call(settings, 'messages') ||
@@ -221,6 +246,8 @@ function applySettingsUpdate(settings = {}) {
 
   saveConfig();
   broadcast('timer:configUpdate', config);
+  // A paused timer sends no ticks, so push the new position now.
+  if (currentPlaylistIndex !== previousIndex) broadcast('timer:update', getTimerState());
 
   if (Object.prototype.hasOwnProperty.call(settings, 'ndiEnabled')) {
     ndiOutput.setEnabled(config.settings.ndiEnabled);
