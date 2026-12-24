@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Down to Earth Countdown</title>
+    <style>
+      :root {
+        --uvw: 1vw;
+        --uvh: 1vh;
+      }
+      *, *::before, *::after { box-sizing: border-box; }
+      html, body { margin: 0; height: 100dvh; width: 100%; overflow: hidden; }
+      html { background: #000; }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #fff;
+        font-family: "Avenir Next", Avenir, "Trebuchet MS", system-ui, sans-serif;
+        cursor: default;
+      }
+      #backdrop, #backdrop-dim { position: fixed; inset: 0; pointer-events: none; }
+      #backdrop { z-index: -3; }
+      #backdrop-dim { z-index: -2; background: #000; opacity: 0; }
+      #backdrop > * { width: 100%; height: 100%; object-fit: cover; display: block; }
+      /* Off air: black, whatever the background is. */
+      body.idle > #backdrop, body.idle > #countdown { visibility: hidden; }
+
+      /* What takes over when the time arrives. */
+      #at-zero { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+      #at-zero[hidden], body.idle > #at-zero { display: none; }
+      #at-zero img, #at-zero video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+      #message {
+        position: relative;
+        width: 92%;
+        font-size: var(--message-size);
+        font-weight: 800;
+        line-height: 1.15;
+        text-align: center;
+        overflow-wrap: break-word;
+      }
+      #message:empty { display: none; }
+      /* Words over a picture sit near the bottom, where they hide least. */
+      #at-zero.over-picture { align-items: flex-end; padding-bottom: 6vh; }
+      #at-zero.over-picture #message { text-shadow: 0 0.05em 0.4em rgba(0, 0, 0, 0.9); }
+      body.arrived > #countdown { display: none; }
+      body.blackout > #backdrop, body.blackout > #backdrop-dim { visibility: hidden; }
+
+      #countdown {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: calc(2 * var(--uvh));
+        width: 100%;
+        padding: 0 4vw;
+        text-align: center;
+      }
+      #countdown.label-below { flex-direction: column-reverse; }
+      #label { max-width: 100%; font-weight: 700; line-height: 1.15; overflow-wrap: break-word; }
+      #label:empty { display: none; }
+      #numbers { font-weight: 800; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+      #unlock {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 24px;
+        background: #000;
+        text-align: center;
+      }
+      #unlock[hidden] { display: none; }
+      #unlock input, #unlock button {
+        width: 100%;
+        max-width: 280px;
+        padding: 16px;
+        border: 0;
+        border-radius: 14px;
+        font-size: 20px;
+        text-align: center;
+      }
+      #unlock input { background: #1e293b; color: #fff; }
+      #unlock button { background: #3b82f6; color: #fff; font-weight: 800; cursor: pointer; }
+    </style>
+  </head>
+  <body class="idle">
+    <div id="backdrop"></div>
+    <div id="backdrop-dim"></div>
+
+    <main id="countdown">
+      <div id="label"></div>
+      <div id="numbers"></div>
+    </main>
+
+    <div id="at-zero" hidden>
+      <div id="message"></div>
+    </div>
+
+    <!-- Only for remote viewers that have not entered the PIN. -->
+    <form id="unlock" hidden>
+      <h2>Countdown locked</h2>
+      <p id="unlock-message">Enter the 4-digit security PIN shown on the host computer.</p>
+      <input id="pin" inputmode="numeric" maxlength="4" autocomplete="off" />
+      <button type="submit">Unlock</button>
+    </form>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="text-size.js"></script>
+    <script src="projector-layout.js"></script>
+    <script src="projector-background.js"></script>
+    <script src="countdown.js"></script>
+  </body>
+</html>

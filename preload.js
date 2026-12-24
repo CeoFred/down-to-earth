@@ -1,11 +1,21 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 // Tell the main process when the projector page is covered or uncovered.
-if (window.location.pathname.endsWith('/projector.html')) {
+if (/\/(projector|countdown)\.html$/.test(window.location.pathname)) {
   const report = () => ipcRenderer.send('projector:visibility', document.visibilityState === 'visible');
   document.addEventListener('visibilitychange', report);
   window.addEventListener('DOMContentLoaded', report);
 }
+
+// The event countdown, for its own page and the controller.
+contextBridge.exposeInMainWorld('eventAPI', {
+  getState: () => ipcRenderer.invoke('event:getState'),
+  getStatus: () => ipcRenderer.invoke('event:getStatus'),
+  save: (change) => ipcRenderer.invoke('event:save', change),
+  control: (command) => ipcRenderer.invoke('event:output', command),
+  onUpdate: (cb) => ipcRenderer.on('event:update', (_e, data) => cb(data)),
+  onStatus: (cb) => ipcRenderer.on('event:status', (_e, data) => cb(data)),
+});
 
 contextBridge.exposeInMainWorld('timerAPI', {
   copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
