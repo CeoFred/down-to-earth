@@ -126,8 +126,10 @@ function loadConfig() {
 function saveConfig() {
   try {
     saveConfigFile(configPath, config);
+    return { ok: true };
   } catch (err) {
     console.error('Error saving config:', err);
+    return { ok: false, error: `Could not write the settings file: ${err.message}` };
   }
 }
 
@@ -162,7 +164,7 @@ function applySettingsUpdate(settings = {}) {
     }
   }
 
-  saveConfig();
+  const result = saveConfig();
   broadcast('timer:configUpdate', config);
   // A paused timer sends no ticks, so push the new position now.
   if (itemMoved) broadcast('timer:update', getTimerState());
@@ -170,6 +172,45 @@ function applySettingsUpdate(settings = {}) {
   if (Object.prototype.hasOwnProperty.call(settings, 'ndiEnabled')) {
     ndiOutput.setEnabled(config.settings.ndiEnabled);
   }
+
+  return result;
+}
+
+function savePreset(preset) {
+  config.customPresets.push(preset);
+  const result = saveConfig();
+  broadcast('timer:configUpdate', config);
+  return result;
+}
+
+function deletePreset(id) {
+  config.customPresets = config.customPresets.filter(p => p.id !== id);
+  const result = saveConfig();
+  broadcast('timer:configUpdate', config);
+  return result;
+}
+
+function blockDevice(socketId, deviceId) {
+  if (deviceId && !config.settings.blockedDevices.includes(deviceId)) {
+    config.settings.blockedDevices.push(deviceId);
+  }
+  const result = saveConfig();
+  const target = io.sockets.sockets.get(socketId);
+  if (target) {
+    target.emit('auth:error', 'Access revoked by production director');
+    target.disconnect(true);
+  }
+  broadcast('timer:configUpdate', config);
+  broadcastDevices();
+  return result;
+}
+
+function unblockDevice(deviceId) {
+  config.settings.blockedDevices = config.settings.blockedDevices.filter(id => id !== deviceId);
+  const result = saveConfig();
+  broadcast('timer:configUpdate', config);
+  broadcastDevices();
+  return result;
 }
 
 // Initial Load
@@ -471,19 +512,23 @@ io.on('connection', (socket) => {
     socket.emit('timer:state', state);
   });
 
-  socket.on('timer:savePreset', (preset) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    config.customPresets.push(preset);
-    saveConfig();
-    broadcast('timer:configUpdate', config);
-  });
+  // Runs a change for an unlocked controller and tells it how that went.
+  const onChange = (event, run) => {
+    socket.on(event, (payload, reply) => {
+      const respond = typeof reply === 'function' ? reply : () => {};
+      if (!isController()) {
+        respond({ ok: false, error: 'Authentication required' });
+        return socket.emit('auth:error', 'Authentication required');
+      }
+      respond(run(payload));
+    });
+  };
 
-  socket.on('timer:deletePreset', (id) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    config.customPresets = config.customPresets.filter(p => p.id !== id);
-    saveConfig();
-    broadcast('timer:configUpdate', config);
-  });
+  onChange('timer:savePreset', savePreset);
+  onChange('timer:deletePreset', deletePreset);
+  onChange('timer:saveSettings', applySettingsUpdate);
+  onChange('timer:blockDevice', ({ socketId, deviceId }) => blockDevice(socketId, deviceId));
+  onChange('timer:unblockDevice', unblockDevice);
 
   socket.on('timer:refreshPin', (callback) => {
     if (!isController()) return socket.emit('auth:error', 'Authentication required');
@@ -506,11 +551,6 @@ io.on('connection', (socket) => {
     broadcast('timer:flash');
   });
 
-  socket.on('timer:saveSettings', (settings) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    applySettingsUpdate(settings);
-  });
-
   socket.on('timer:setNotes', (notes) => {
     if (!isController()) return socket.emit('auth:error', 'Authentication required');
     setProjectorNotes(notes);
@@ -521,31 +561,6 @@ io.on('connection', (socket) => {
     // make them discard the saved PIN, so ignore it; login broadcasts the list.
     if (!isController()) return;
     socket.emit('timer:devicesUpdate', Array.from(remoteDevices.values()));
-  });
-
-  socket.on('timer:blockDevice', ({ socketId, deviceId }) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    if (deviceId && !config.settings.blockedDevices.includes(deviceId)) {
-      config.settings.blockedDevices.push(deviceId);
-      saveConfig();
-    }
-    const targetSocket = io.sockets.sockets.get(socketId);
-    if (targetSocket) {
-      targetSocket.emit('auth:error', 'Access revoked by production director');
-      targetSocket.disconnect(true);
-    }
-    broadcast('timer:configUpdate', config);
-    broadcastDevices();
-  });
-
-  socket.on('timer:unblockDevice', (deviceId) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    if (deviceId) {
-      config.settings.blockedDevices = config.settings.blockedDevices.filter(id => id !== deviceId);
-      saveConfig();
-      broadcast('timer:configUpdate', config);
-      broadcastDevices();
-    }
   });
 
   socket.on('timer:startTunnel', async () => {
@@ -1137,25 +1152,14 @@ ipcMain.handle('clipboard:write', (event, text) => {
   return true;
 });
 
-ipcMain.handle("timer:savePreset", (event, preset) => {
-  config.customPresets.push(preset);
-  saveConfig();
-  broadcast('timer:configUpdate', config);
-});
-
-ipcMain.handle("timer:deletePreset", (event, id) => {
-  config.customPresets = config.customPresets.filter(p => p.id !== id);
-  saveConfig();
-  broadcast('timer:configUpdate', config);
-});
+ipcMain.handle("timer:savePreset", (event, preset) => savePreset(preset));
+ipcMain.handle("timer:deletePreset", (event, id) => deletePreset(id));
 
 ipcMain.handle("timer:setTitle", (event, title) => {
   customTitle = title || "";
   broadcast("timer:title", { title: customTitle });
 });
-ipcMain.handle('timer:saveSettings', (event, settings) => {
-  applySettingsUpdate(settings);
-});
+ipcMain.handle('timer:saveSettings', (event, settings) => applySettingsUpdate(settings));
 
 ipcMain.handle("timer:setNotes", (event, notes) => {
   setProjectorNotes(notes);
@@ -1263,31 +1267,8 @@ ipcMain.handle('timer:stopTunnel', () => {
 });
 
 // DEVICE AUTHORITY IPCs
-ipcMain.handle('timer:blockDevice', (event, { socketId, deviceId }) => {
-  if (deviceId && !config.settings.blockedDevices.includes(deviceId)) {
-    config.settings.blockedDevices.push(deviceId);
-    saveConfig();
-  }
-  const socket = io.sockets.sockets.get(socketId);
-  if (socket) {
-    socket.emit('auth:error', 'Access revoked by production director');
-    socket.disconnect(true);
-  }
-  broadcast('timer:configUpdate', config);
-  broadcastDevices();
-  return true;
-});
-
-ipcMain.handle('timer:unblockDevice', (event, deviceId) => {
-  if (deviceId) {
-    config.settings.blockedDevices = config.settings.blockedDevices.filter(id => id !== deviceId);
-    saveConfig();
-    broadcast('timer:configUpdate', config);
-    broadcastDevices();
-    return true;
-  }
-  return false;
-});
+ipcMain.handle('timer:blockDevice', (event, { socketId, deviceId }) => blockDevice(socketId, deviceId));
+ipcMain.handle('timer:unblockDevice', (event, deviceId) => unblockDevice(deviceId));
 
 ipcMain.handle('timer:refreshPin', () => {
   return refreshSecurityPin();

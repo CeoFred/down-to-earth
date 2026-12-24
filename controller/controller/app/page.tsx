@@ -58,9 +58,15 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { CommitInput } from "@/components/commit-input"
+import { DelayPicker } from "@/components/delay-picker"
+import { DurationInput } from "@/components/duration-input"
+import { Toaster, useToastState } from "@/components/toaster"
 import { UpdateBanner, UpdateCard } from "@/components/updates"
 import { playAlarm, stopAlarm, unlockAudio } from "@/lib/alarm"
 import { copyToClipboard } from "@/lib/clipboard"
+import { describeDuration, formatTime, joinDuration, parseDuration, splitDuration } from "@/lib/duration"
+import { confirmSave, notify, setToastPrefs, type ToastPosition, type ToastSize } from "@/lib/notify"
 
 type Appearance = {
   timerSize: string
@@ -89,6 +95,8 @@ type Visibility = {
 type PlaylistItem = {
   title: string
   notes?: string
+  delaySec?: number
+  hours?: number
   minutes: number
   seconds: number
   yellowSec?: number
@@ -98,6 +106,7 @@ type PlaylistItem = {
 type Preset = {
   id: string
   title?: string
+  hours?: number
   minutes: number
   seconds: number
   yellowSec?: number
@@ -146,6 +155,8 @@ type AppConfig = {
   tunnelUrl?: string | null
   settings: {
     autoAdvance: boolean
+    startDelaySec?: number
+    startBeep?: boolean
     ttsEnabled: boolean
     alarmSound: string
     readPlaylistTitle: boolean
@@ -180,6 +191,8 @@ type TimerState = {
   totalMs: number
   isRunning: boolean
   isPaused: boolean
+  isStarting?: boolean
+  startsInMs?: number
   isOvertime: boolean
   overtimeMs: number
   customTitle?: string
@@ -217,6 +230,7 @@ type TimerApi = {
   onUpdate: (cb: (state: TimerState) => void) => void
   onConfigUpdate: (cb: (config: AppConfig) => void) => void
   onFinished?: (cb: () => void) => void
+  onConnection?: (cb: (connected: boolean) => void) => void
   startTunnel?: () => Promise<string | null>
   stopTunnel?: () => Promise<boolean>
   refreshPin?: () => Promise<unknown>
@@ -320,13 +334,6 @@ const defaultConfig: AppConfig = {
   },
 }
 
-function formatTime(ms: number) {
-  const totalSeconds = Math.floor(Math.abs(ms) / 1000)
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
-}
-
 function clampNumber(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
@@ -336,12 +343,14 @@ function parseNumber(value: string | number | undefined, fallback = 0) {
   return Number.isFinite(next) ? next : fallback
 }
 
-function durationMs(item: Pick<PlaylistItem, "minutes" | "seconds">) {
-  return Math.max(0, (parseNumber(item.minutes) * 60 + parseNumber(item.seconds)) * 1000)
+function itemSeconds(item: Pick<PlaylistItem, "hours" | "minutes" | "seconds">) {
+  return Math.max(0, joinDuration(item))
 }
 
-function formatDuration(item: Pick<PlaylistItem, "minutes" | "seconds">) {
-  return `${parseNumber(item.minutes)}m ${String(parseNumber(item.seconds)).padStart(2, "0")}s`
+function toHexColor(color: string) {
+  const rgb = color.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/)
+  if (!rgb) return color
+  return `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, "0")).join("")}`
 }
 
 function buildWrapUp(
@@ -360,31 +369,22 @@ function buildWrapUp(
 }
 
 function formatMilestone(seconds: number) {
-  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60}m`
-  return `${seconds}s`
+  return describeDuration(seconds)
 }
 
 function milestoneSpeech(totalSeconds: number) {
-  const mins = Math.floor(totalSeconds / 60)
-  const secs = totalSeconds % 60
-  const parts = [
-    mins ? `${mins} ${mins === 1 ? "minute" : "minutes"}` : "",
-    secs ? `${secs} ${secs === 1 ? "second" : "seconds"}` : "",
-  ].filter(Boolean)
-  return `${parts.join(" ")} remaining`
+  const { hours, minutes, seconds } = splitDuration(totalSeconds)
+  const say = (count: number, unit: string) => (count ? `${count} ${unit}${count === 1 ? "" : "s"}` : "")
+  return `${[say(hours, "hour"), say(minutes, "minute"), say(seconds, "second")].filter(Boolean).join(" ")} remaining`
 }
 
+// A bare number means seconds.
 function parseMilestones(value: string) {
   return value
     .split(",")
-    .map((part) => part.trim().toLowerCase())
-    .filter(Boolean)
-    .map((part) => {
-      if (part.endsWith("m")) return parseNumber(part, 0) * 60
-      if (part.endsWith("s")) return parseNumber(part, 0)
-      return parseNumber(part, 0)
-    })
+    .map((part) => parseDuration(part) ?? parseNumber(part.trim(), 0))
     .filter((seconds) => seconds > 0)
+    .sort((a, b) => b - a)
 }
 
 function normalizeFontValue(value?: string) {
@@ -422,6 +422,15 @@ function createRemoteTimerApi(): TimerApi | undefined {
   if (!window.io) return undefined
 
   const socket = window.io()
+  // Asks the host to change something and waits to hear how it went.
+  const request = (event: string, payload: unknown) =>
+    new Promise((resolve) => {
+      const timeout = setTimeout(() => resolve({ ok: false, error: "No reply from the host." }), 5000)
+      socket.emit(event, payload, (reply: unknown) => {
+        clearTimeout(timeout)
+        resolve(reply)
+      })
+    })
   const getDeviceId = () => {
     const key = "remote_device_id"
     const saved = window.localStorage.getItem(key)
@@ -481,11 +490,11 @@ function createRemoteTimerApi(): TimerApi | undefined {
     reset: () => socket.emit("timer:reset"),
     seek: (ms) => socket.emit("timer:seek", ms),
     flash: () => socket.emit("timer:flash"),
-    savePreset: (preset) => socket.emit("timer:savePreset", preset),
-    deletePreset: (id) => socket.emit("timer:deletePreset", id),
+    savePreset: (preset) => request("timer:savePreset", preset),
+    deletePreset: (id) => request("timer:deletePreset", id),
     setTitle: (title) => socket.emit("timer:setTitle", title),
     setNotes: (notes) => socket.emit("timer:setNotes", notes),
-    saveSettings: (settings) => socket.emit("timer:saveSettings", settings),
+    saveSettings: (settings) => request("timer:saveSettings", settings),
     getState: () =>
       new Promise((resolve) => {
         socket.emit("timer:getState", (state: TimerState) => resolve(state))
@@ -511,8 +520,12 @@ function createRemoteTimerApi(): TimerApi | undefined {
         socket.once("timer:devicesUpdate", (devices: RemoteDevice[]) => resolve(devices || []))
         socket.emit("timer:getDevices")
       }),
-    blockDevice: (socketId, deviceId) => socket.emit("timer:blockDevice", { socketId, deviceId }),
-    unblockDevice: (deviceId) => socket.emit("timer:unblockDevice", deviceId),
+    blockDevice: (socketId, deviceId) => request("timer:blockDevice", { socketId, deviceId }),
+    unblockDevice: (deviceId) => request("timer:unblockDevice", deviceId),
+    onConnection: (cb) => {
+      socket.on("connect", () => cb(true))
+      socket.on("disconnect", () => cb(false))
+    },
     onDevicesUpdate: (cb) => socket.on("timer:devicesUpdate", cb as never),
     onProjectorStatus: (cb) => socket.on("timer:projectorStatus", cb as never),
     onSpeak: (cb) => socket.on("timer:speak", cb as never),
@@ -575,8 +588,7 @@ export default function Page() {
   const [api, setApi] = useState<TimerApi | null>(null)
   const [state, setState] = useState<TimerState>(emptyState)
   const [config, setConfig] = useState<AppConfig>(defaultConfig)
-  const [minutes, setMinutes] = useState("5")
-  const [seconds, setSeconds] = useState("0")
+  const [duration, setDuration] = useState(300)
   const [title, setTitle] = useState("")
   const [notes, setNotes] = useState("")
   const [appearance, setAppearance] = useState<Appearance>(defaultAppearance)
@@ -589,12 +601,12 @@ export default function Page() {
     seconds: 0,
   })
   const [playlistDialogOpen, setPlaylistDialogOpen] = useState(false)
-  const [milestonesDraft, setMilestonesDraft] = useState("")
   const [devices, setDevices] = useState<RemoteDevice[]>([])
   const [projectorStatus, setProjectorStatus] = useState<ProjectorStatus>({ active: false, displays: [] })
   const [ndiStatus, setNdiStatus] = useState<NdiStatus | null>(null)
   const [muted, setMuted] = useState(false)
-  const [copyStatus, setCopyStatus] = useState("")
+  const [lostConnection, setLostConnection] = useState(false)
+  const notificationPrefs = useToastState()
   const [qrDataUrl, setQrDataUrl] = useState("")
   const [authRequired, setAuthRequired] = useState(false)
   const [authError, setAuthError] = useState("")
@@ -606,6 +618,9 @@ export default function Page() {
   const mutedRef = useRef(muted)
   const configRef = useRef(config)
   const lastMilestoneRef = useRef<number | null>(null)
+  const appearanceRef = useRef(appearance)
+  const appearanceEditedAtRef = useRef(0)
+  const appearanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     mutedRef.current = muted
@@ -641,7 +656,7 @@ export default function Page() {
   const followTimer = useCallback(
     (next: TimerState) => {
       if (!next.isRunning) stopAlarm()
-      if (!next.isRunning || next.isOvertime) {
+      if (!next.isRunning || next.isOvertime || next.isStarting) {
         lastMilestoneRef.current = null
         return
       }
@@ -654,6 +669,12 @@ export default function Page() {
     },
     [speak],
   )
+
+  const receiveAppearance = useCallback((saved: Appearance) => {
+    if (Date.now() - appearanceEditedAtRef.current < 800) return
+    appearanceRef.current = { ...defaultAppearance, ...saved }
+    setAppearance(appearanceRef.current)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -675,18 +696,17 @@ export default function Page() {
         if (nextState.projectorStatus) setProjectorStatus(nextState.projectorStatus)
         if (nextState.config) {
           setConfig(nextState.config)
-          setAppearance({ ...defaultAppearance, ...nextState.config.settings.appearance })
+          receiveAppearance(nextState.config.settings.appearance)
           setVisibility({ ...defaultVisibility, ...nextState.config.settings.visibility })
-          setMilestonesDraft((nextState.config.settings.milestones || []).map(formatMilestone).join(", "))
         }
       })
       bridge.onConfigUpdate((nextConfig) => {
         setConfig(nextConfig)
-        setAppearance({ ...defaultAppearance, ...nextConfig.settings.appearance })
+        receiveAppearance(nextConfig.settings.appearance)
         setVisibility({ ...defaultVisibility, ...nextConfig.settings.visibility })
-        setMilestonesDraft((nextConfig.settings.milestones || []).map(formatMilestone).join(", "))
       })
       bridge.onDevicesUpdate?.(setDevices)
+      bridge.onConnection?.((connected) => setLostConnection(!connected))
       bridge.onProjectorStatus?.(setProjectorStatus)
       bridge.onSpeak?.(speak)
       bridge.onNdiStatus?.(setNdiStatus)
@@ -701,9 +721,8 @@ export default function Page() {
         if (nextState.ndiStatus) setNdiStatus(nextState.ndiStatus)
         const nextConfig = nextState.config || defaultConfig
         setConfig(nextConfig)
-        setAppearance({ ...defaultAppearance, ...nextConfig.settings.appearance })
+        receiveAppearance(nextConfig.settings.appearance)
         setVisibility({ ...defaultVisibility, ...nextConfig.settings.visibility })
-        setMilestonesDraft((nextConfig.settings.milestones || []).map(formatMilestone).join(", "))
         setTitle(nextState.currentTitle || nextState.customTitle || "")
         setNotes(String(nextState.customNotes || ""))
       })
@@ -715,8 +734,9 @@ export default function Page() {
       cancelled = true
       if (retry) clearTimeout(retry)
     }
-  }, [speak, followTimer])
+  }, [speak, followTimer, receiveAppearance])
 
+  const startsIn = state.isStarting ? Math.ceil((state.startsInMs || 0) / 1000) : 0
   const displayTime = state.isOvertime ? `-${formatTime(state.overtimeMs)}` : formatTime(state.remainingMs)
   const progress = useMemo(() => {
     if (!state.totalMs) return 0
@@ -725,7 +745,7 @@ export default function Page() {
   }, [state.isOvertime, state.remainingMs, state.totalMs])
   const elapsedMs = state.isOvertime ? state.totalMs : Math.max(0, state.totalMs - state.remainingMs)
   const timerLive = state.isRunning || state.isPaused
-  const draftSeconds = Math.max(0, parseNumber(minutes) * 60 + parseNumber(seconds))
+  const draftSeconds = duration
   // While setting a duration the range is at least an hour, and holds still during a drag.
   const sliderMax = timerLive
     ? Math.max(state.totalMs, 1000)
@@ -736,8 +756,7 @@ export default function Page() {
     setDragMs(value)
     if (timerLive) return
     setDragStartSeconds((current) => current ?? draftSeconds)
-    setMinutes(String(Math.floor(value / 60000)))
-    setSeconds(String(Math.floor(value / 1000) % 60))
+    setDuration(Math.floor(value / 1000))
   }
 
   const releaseSlider = (value: number) => {
@@ -796,19 +815,61 @@ export default function Page() {
     }
   }, [])
 
-  const saveVisibility = (next: Visibility) => {
-    setVisibility(next)
-    api?.saveSettings({ visibility: next })
+  const updateSettings = (patch: Partial<AppConfig["settings"]>) => {
+    setConfig((current) => ({
+      ...current,
+      settings: {
+        ...current.settings,
+        ...patch,
+      },
+    }))
   }
 
+  // Every change saves at once and is confirmed by the host.
+  const changeSettings = (patch: Partial<AppConfig["settings"]>, label = "Settings") => {
+    updateSettings(patch)
+    confirmSave(label, api?.saveSettings(patch))
+  }
+
+  const saveVisibility = (next: Visibility) => {
+    setVisibility(next)
+    changeSettings({ visibility: next }, "Screen")
+  }
+
+  // Sizes that are still half typed keep their last good value.
+  const cleanAppearance = (draft: Appearance): Appearance => {
+    const saved = { ...defaultAppearance, ...configRef.current.settings.appearance }
+    const size = (key: "timerSize" | "titleSize" | "notesSize" | "clockSize" | "barHeight", unit: string) => {
+      const length = normalizeCssLength(draft[key], saved[key], unit)
+      return /^\d+(\.\d+)?(vh|vw|px|em|rem|%)$/.test(length) ? length : saved[key]
+    }
+    return {
+      ...draft,
+      timerSize: size("timerSize", "vw"),
+      titleSize: size("titleSize", "vh"),
+      notesSize: size("notesSize", "vh"),
+      clockSize: size("clockSize", "vh"),
+      barHeight: size("barHeight", "px"),
+      timerFont: normalizeFontValue(draft.timerFont),
+      titleFont: normalizeFontValue(draft.titleFont),
+      notesFont: normalizeFontValue(draft.notesFont),
+    }
+  }
+
+  // Applies as you go: at most one save every 100ms while dragging a color.
   const updateAppearance = (patch: Partial<Appearance>) => {
-    setAppearance((current) => ({ ...current, ...patch }))
+    appearanceRef.current = { ...appearanceRef.current, ...patch }
+    appearanceEditedAtRef.current = Date.now()
+    setAppearance(appearanceRef.current)
+    if (appearanceTimerRef.current) return
+    appearanceTimerRef.current = setTimeout(() => {
+      appearanceTimerRef.current = null
+      confirmSave("Appearance", api?.saveSettings({ appearance: cleanAppearance(appearanceRef.current) }))
+    }, 100)
   }
 
   const startTimer = () => {
-    const mins = Number.parseInt(minutes) || 0
-    const secs = Number.parseInt(seconds) || 0
-    const ms = (mins * 60 + secs) * 1000
+    const ms = duration * 1000
     const wrapUp = buildWrapUp(
       {
         yellowSec: parseNumber(timerYellowSec, 0),
@@ -822,14 +883,13 @@ export default function Page() {
   }
 
   const runPlaylistItem = (item: PlaylistItem, index: number) => {
-    setMinutes(String(item.minutes))
-    setSeconds(String(item.seconds))
+    setDuration(itemSeconds(item))
     setTitle(item.title)
     setNotes(item.notes || "")
     api?.setTitle(item.title)
     api?.setNotes(item.notes || "")
     api?.start({
-      ms: durationMs(item),
+      ms: itemSeconds(item) * 1000,
       index,
       title: item.title,
       notes: item.notes || "",
@@ -838,7 +898,7 @@ export default function Page() {
   }
 
   const savePlaylist = (next: PlaylistItem[]) => {
-    api?.saveSettings({ playlists: next })
+    confirmSave("Playlist", api?.saveSettings({ playlists: next }))
     setConfig((current) => ({ ...current, settings: { ...current.settings, playlists: next } }))
   }
 
@@ -846,8 +906,6 @@ export default function Page() {
     const nextItem = {
       ...playlistDraft,
       title: playlistDraft.title.trim() || "Untitled timer",
-      minutes: Math.max(0, parseNumber(playlistDraft.minutes)),
-      seconds: clampNumber(parseNumber(playlistDraft.seconds), 0, 59),
     }
     savePlaylist([...playlist, nextItem])
     setPlaylistDraft({ title: "", notes: "", minutes: 10, seconds: 0 })
@@ -857,12 +915,7 @@ export default function Page() {
   const updatePlaylistItem = (index: number, patch: Partial<PlaylistItem>) => {
     const next = playlist.map((item, itemIndex) => {
       if (itemIndex !== index) return item
-      return {
-        ...item,
-        ...patch,
-        seconds: patch.seconds === undefined ? item.seconds : clampNumber(parseNumber(patch.seconds), 0, 59),
-        minutes: patch.minutes === undefined ? item.minutes : Math.max(0, parseNumber(patch.minutes)),
-      }
+      return { ...item, ...patch }
     })
     savePlaylist(next)
     if (index === activePlaylistIndex && patch.title !== undefined) api?.setTitle(patch.title || "")
@@ -893,33 +946,32 @@ export default function Page() {
   }
 
   const applyPreset = (preset: Preset) => {
-    setMinutes(String(preset.minutes))
-    setSeconds(String(preset.seconds))
+    setDuration(itemSeconds(preset))
     setTitle(preset.title || "")
     setTimerYellowSec(String(preset.yellowSec || Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000)))
     setTimerRedSec(String(preset.redSec || Math.floor((config.settings.wrapUp.redMs || 30000) / 1000)))
   }
 
   const saveCurrentPreset = () => {
-    const mins = Math.max(0, parseNumber(minutes))
-    const secs = clampNumber(parseNumber(seconds), 0, 59)
-    api?.savePreset?.({
-      id: Date.now().toString(),
-      minutes: mins,
-      seconds: secs,
-      title: title || `${mins}m ${secs}s`,
-      yellowSec: Math.max(0, parseNumber(timerYellowSec, 0)),
-      redSec: Math.max(0, parseNumber(timerRedSec, 0)),
-    })
+    confirmSave(
+      "Preset",
+      api?.savePreset?.({
+        id: Date.now().toString(),
+        ...splitDuration(duration),
+        title: title || describeDuration(duration),
+        yellowSec: Math.max(0, parseNumber(timerYellowSec, 0)),
+        redSec: Math.max(0, parseNumber(timerRedSec, 0)),
+      }),
+    )
   }
 
   const showMessage = (message: StageMessage) => {
-    api?.saveSettings({ activeMessageId: message.id })
+    confirmSave("Stage message", api?.saveSettings({ activeMessageId: message.id }))
     api?.setNotes(message)
   }
 
   const saveMessages = (next: StageMessage[], activeMessageId = config.settings.activeMessageId) => {
-    api?.saveSettings({ messages: next, activeMessageId })
+    confirmSave("Messages", api?.saveSettings({ messages: next, activeMessageId }))
     setConfig((current) => ({
       ...current,
       settings: { ...current.settings, messages: next, activeMessageId },
@@ -948,7 +1000,7 @@ export default function Page() {
 
   const clearMessage = () => {
     api?.setNotes("")
-    api?.saveSettings({ activeMessageId: null })
+    confirmSave("Stage message", api?.saveSettings({ activeMessageId: null }))
     setConfig((current) => ({ ...current, settings: { ...current.settings, activeMessageId: null } }))
   }
 
@@ -960,67 +1012,33 @@ export default function Page() {
 
   const copyText = async (value: string, label: string) => {
     const copied = await copyToClipboard(value)
-    setCopyStatus(copied ? `${label} copied` : `Couldn't copy the ${label}. Select it and copy it by hand.`)
-    setTimeout(() => setCopyStatus(""), copied ? 1500 : 6000)
-  }
-
-  const saveAppearance = () => {
-    const nextAppearance = {
-      ...appearance,
-      timerSize: normalizeCssLength(appearance.timerSize, defaultAppearance.timerSize, "vw"),
-      titleSize: normalizeCssLength(appearance.titleSize, defaultAppearance.titleSize, "vh"),
-      notesSize: normalizeCssLength(appearance.notesSize, defaultAppearance.notesSize, "vh"),
-      clockSize: normalizeCssLength(appearance.clockSize, defaultAppearance.clockSize, "vh"),
-      barHeight: normalizeCssLength(appearance.barHeight, defaultAppearance.barHeight, "px"),
-      timerFont: normalizeFontValue(appearance.timerFont),
-      titleFont: normalizeFontValue(appearance.titleFont),
-      notesFont: normalizeFontValue(appearance.notesFont),
-    }
-    setAppearance(nextAppearance)
-    api?.saveSettings({ appearance: nextAppearance })
+    if (copied) notify("success", `${label} copied`, "copy")
+    else notify("error", `Couldn't copy the ${label}. Select it and copy it by hand.`, "copy")
   }
 
   const resetAppearance = () => {
+    if (appearanceTimerRef.current) clearTimeout(appearanceTimerRef.current)
+    appearanceTimerRef.current = null
+    appearanceEditedAtRef.current = 0
+    appearanceRef.current = defaultAppearance
     setAppearance(defaultAppearance)
-    api?.saveSettings({
-      appearance: defaultAppearance,
-      focusMode: {
-        enabled: false,
-        focusedItem: "timer",
-      },
-    })
+    changeSettings(
+      { appearance: defaultAppearance, focusMode: { enabled: false, focusedItem: "timer" } },
+      "Appearance",
+    )
   }
 
   const updateFocusMode = (patch: Partial<NonNullable<AppConfig["settings"]["focusMode"]>>) => {
-    const nextFocus = {
-      enabled: config.settings.focusMode?.enabled ?? false,
-      focusedItem: config.settings.focusMode?.focusedItem ?? "timer",
-      ...patch,
-    }
-    updateSettings({ focusMode: nextFocus })
-    api?.saveSettings({ focusMode: nextFocus })
-  }
-
-  const saveSettings = () => {
-    api?.saveSettings({
-      autoAdvance: config.settings.autoAdvance,
-      ttsEnabled: config.settings.ttsEnabled,
-      readPlaylistTitle: config.settings.readPlaylistTitle,
-      alarmSound: config.settings.alarmSound,
-      milestones: parseMilestones(milestonesDraft),
-      wrapUp: config.settings.wrapUp,
-      visibility,
-    })
-  }
-
-  const updateSettings = (patch: Partial<AppConfig["settings"]>) => {
-    setConfig((current) => ({
-      ...current,
-      settings: {
-        ...current.settings,
-        ...patch,
+    changeSettings(
+      {
+        focusMode: {
+          enabled: config.settings.focusMode?.enabled ?? false,
+          focusedItem: config.settings.focusMode?.focusedItem ?? "timer",
+          ...patch,
+        },
       },
-    }))
+      "Appearance",
+    )
   }
 
   return (
@@ -1034,7 +1052,7 @@ export default function Page() {
                 {connection}
               </Badge>
               <Badge variant={state.isRunning ? "default" : "secondary"}>
-                {state.isRunning ? "Running" : state.isPaused ? "Paused" : "Idle"}
+                {state.isStarting ? "Starting" : state.isRunning ? "Running" : state.isPaused ? "Paused" : "Idle"}
               </Badge>
               {projectorStatus.active && (
                 <Badge variant={projectorStatus.isExternal && projectorStatus.onScreen ? "outline" : "destructive"}>
@@ -1045,23 +1063,33 @@ export default function Page() {
                       : "Projector not on external display"}
                 </Badge>
               )}
-              {projectorStatus.active && !projectorStatus.onScreen && (
-                <Button size="sm" variant="outline" onClick={() => api?.controlProjector?.("focus")}>
-                  Bring to front
-                </Button>
-              )}
             </div>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight">Down to Earth</h1>
             <p className="text-sm text-muted-foreground">Production timer controller</p>
           </div>
 
           <div className="grid min-w-0 gap-2 rounded-xl border bg-card px-4 py-3 text-right">
+            {state.isStarting && <div className="text-sm font-medium text-amber-400">Starting in {startsIn}</div>}
             <div className="text-5xl font-semibold tabular-nums tracking-tight">{displayTime}</div>
             <div className="h-1.5 overflow-hidden rounded-full bg-muted">
               <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
             </div>
           </div>
         </header>
+
+        {lostConnection && (
+          <div role="alert" className="rounded-xl bg-red-600 px-4 py-3 text-center text-base font-semibold text-white">
+            Lost connection to the host. Reconnecting…
+          </div>
+        )}
+        {projectorStatus.active && !projectorStatus.onScreen && (
+          <div role="alert" className="flex flex-wrap items-center justify-center gap-3 rounded-xl bg-amber-400 px-4 py-3 text-base font-semibold text-black">
+            The projector is hidden. The audience cannot see the timer.
+            <Button variant="secondary" onClick={() => api?.controlProjector?.("focus")}>
+              Bring to front
+            </Button>
+          </div>
+        )}
 
         <UpdateBanner />
 
@@ -1091,7 +1119,11 @@ export default function Page() {
                   <div className="rounded-lg border bg-muted/25 p-3">
                     <div className="mb-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">
                       <span>
-                        {timerLive ? `${formatTime(sliderValue)} elapsed` : `Drag to set the time: ${formatTime(sliderValue)}`}
+                        {state.isStarting
+                          ? `Starting in ${startsIn}`
+                          : timerLive
+                            ? `${formatTime(sliderValue)} elapsed`
+                            : `Drag to set the time: ${formatTime(sliderValue)}`}
                       </span>
                       <span>
                         {timerLive ? `${formatTime(Math.max(0, state.totalMs - sliderValue))} left` : formatTime(sliderMax)}
@@ -1104,19 +1136,12 @@ export default function Page() {
                       min={0}
                       max={sliderMax}
                       step={timerLive ? 1000 : 30000}
-                      disabled={timerLive && !api?.seek}
+                      disabled={state.isStarting || (timerLive && !api?.seek)}
                       onValueChange={([value]) => moveSlider(value)}
                       onValueCommit={([value]) => releaseSlider(value)}
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Field label="Minutes">
-                      <Input inputMode="numeric" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
-                    </Field>
-                    <Field label="Seconds">
-                      <Input inputMode="numeric" value={seconds} onChange={(event) => setSeconds(event.target.value)} />
-                    </Field>
-                  </div>
+                  <DurationInput value={duration} onChange={setDuration} />
                   <Field label="Title">
                     <Input
                       value={title}
@@ -1160,12 +1185,9 @@ export default function Page() {
                         <Button
                           key={presetMinutes}
                           variant="secondary"
-                          onClick={() => {
-                            setMinutes(String(presetMinutes))
-                            setSeconds("0")
-                          }}
+                          onClick={() => setDuration(presetMinutes * 60)}
                         >
-                          {presetMinutes}m
+                          {describeDuration(presetMinutes * 60)}
                         </Button>
                       ))}
                     </div>
@@ -1175,9 +1197,9 @@ export default function Page() {
                           <div key={preset.id} className="flex items-center gap-2 rounded-lg border bg-background/40 p-2">
                             <button className="min-w-0 flex-1 text-left" onClick={() => applyPreset(preset)}>
                               <div className="truncate text-sm font-medium">{preset.title || "Preset"}</div>
-                              <div className="text-xs text-muted-foreground">{formatDuration(preset)}</div>
+                              <div className="text-xs text-muted-foreground">{describeDuration(itemSeconds(preset))}</div>
                             </button>
-                            <Button variant="ghost" size="icon" onClick={() => api?.deletePreset?.(preset.id)} title="Delete preset">
+                            <Button variant="ghost" size="icon" onClick={() => confirmSave("Preset list", api?.deletePreset?.(preset.id))} title="Delete preset">
                               <Trash />
                             </Button>
                           </div>
@@ -1207,7 +1229,7 @@ export default function Page() {
                               <div className="min-w-0">
                                 <div className="truncate font-medium">{item.title || "Untitled"}</div>
                                 <div className="text-xs text-muted-foreground">
-                                  {item.minutes}m {item.seconds}s
+                                  {describeDuration(itemSeconds(item))}
                                 </div>
                               </div>
                               <Button
@@ -1253,30 +1275,20 @@ export default function Page() {
                         const isActive = index === activePlaylistIndex
                         return (
                           <div
-                            key={`${item.title}-${index}`}
+                            key={index}
                             className={`grid gap-3 rounded-lg border p-3 ${isActive ? "border-primary bg-primary/5" : "bg-background/40"}`}
                           >
-                            <div className="grid gap-3 lg:grid-cols-[1fr_96px_96px_auto] lg:items-end">
+                            <div className="grid gap-3 lg:grid-cols-[1fr_260px_auto] lg:items-start">
                               <Field label={`Item ${index + 1}`}>
                                 <Input
                                   value={item.title}
                                   onChange={(event) => updatePlaylistItem(index, { title: event.target.value })}
                                 />
                               </Field>
-                              <Field label="Minutes">
-                                <Input
-                                  inputMode="numeric"
-                                  value={item.minutes}
-                                  onChange={(event) => updatePlaylistItem(index, { minutes: parseNumber(event.target.value) })}
-                                />
-                              </Field>
-                              <Field label="Seconds">
-                                <Input
-                                  inputMode="numeric"
-                                  value={item.seconds}
-                                  onChange={(event) => updatePlaylistItem(index, { seconds: parseNumber(event.target.value) })}
-                                />
-                              </Field>
+                              <DurationInput
+                                value={itemSeconds(item)}
+                                onChange={(total) => updatePlaylistItem(index, splitDuration(total))}
+                              />
                               <div className="flex gap-2">
                                 <Button variant={isActive ? "default" : "outline"} onClick={() => runPlaylistItem(item, index)}>
                                   <Play />
@@ -1298,6 +1310,13 @@ export default function Page() {
                               placeholder="Production cues for this item..."
                               onChange={(event) => updatePlaylistItem(index, { notes: event.target.value })}
                             />
+                            <Field label="Start delay">
+                              <DelayPicker
+                                allowDefault
+                                value={item.delaySec}
+                                onChange={(delaySec) => updatePlaylistItem(index, { delaySec })}
+                              />
+                            </Field>
                             {isActive && (
                               <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                                 <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
@@ -1456,7 +1475,7 @@ export default function Page() {
                     <Input value={appearance.timerSize} onChange={(event) => updateAppearance({ timerSize: event.target.value })} />
                   </Field>
                   <Field label="Timer color">
-                    <Input type="color" value={appearance.timerColor} onChange={(event) => updateAppearance({ timerColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.timerColor)} onChange={(event) => updateAppearance({ timerColor: event.target.value })} />
                   </Field>
                   <Field label="Timer font">
                     <Select value={normalizeFontValue(appearance.timerFont)} onValueChange={(value) => updateAppearance({ timerFont: value })}>
@@ -1485,7 +1504,7 @@ export default function Page() {
                     <Input value={appearance.titleSize} onChange={(event) => updateAppearance({ titleSize: event.target.value })} />
                   </Field>
                   <Field label="Title color">
-                    <Input type="color" value={appearance.titleColor} onChange={(event) => updateAppearance({ titleColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.titleColor)} onChange={(event) => updateAppearance({ titleColor: event.target.value })} />
                   </Field>
                   <Field label="Title font">
                     <Select value={normalizeFontValue(appearance.titleFont)} onValueChange={(value) => updateAppearance({ titleFont: value })}>
@@ -1506,7 +1525,7 @@ export default function Page() {
                     <Input value={appearance.notesSize} onChange={(event) => updateAppearance({ notesSize: event.target.value })} />
                   </Field>
                   <Field label="Notes color">
-                    <Input type="color" value={appearance.notesColor} onChange={(event) => updateAppearance({ notesColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.notesColor)} onChange={(event) => updateAppearance({ notesColor: event.target.value })} />
                   </Field>
                   <Field label="Notes font">
                     <Select value={normalizeFontValue(appearance.notesFont)} onValueChange={(value) => updateAppearance({ notesFont: value })}>
@@ -1535,14 +1554,14 @@ export default function Page() {
                     <Input value={appearance.clockSize} onChange={(event) => updateAppearance({ clockSize: event.target.value })} />
                   </Field>
                   <Field label="Clock color">
-                    <Input type="color" value={appearance.clockColor} onChange={(event) => updateAppearance({ clockColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.clockColor)} onChange={(event) => updateAppearance({ clockColor: event.target.value })} />
                   </Field>
                   <Separator />
                   <Field label="Bar height">
                     <Input value={appearance.barHeight} onChange={(event) => updateAppearance({ barHeight: event.target.value })} />
                   </Field>
                   <Field label="Bar color">
-                    <Input type="color" value={appearance.barColor} onChange={(event) => updateAppearance({ barColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.barColor)} onChange={(event) => updateAppearance({ barColor: event.target.value })} />
                   </Field>
                   <Separator />
                   <VisibilityRow
@@ -1568,16 +1587,10 @@ export default function Page() {
                       </SelectContent>
                     </Select>
                   </Field>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button className="mt-2" onClick={saveAppearance}>
-                      <FloppyDisk />
-                      Apply
-                    </Button>
-                    <Button className="mt-2" variant="outline" onClick={resetAppearance}>
-                      <ArrowClockwise />
-                      Reset
-                    </Button>
-                  </div>
+                  <Button className="mt-2" variant="outline" onClick={resetAppearance}>
+                    <ArrowClockwise />
+                    Reset
+                  </Button>
                 </CardContent>
               </Card>
             </div>
@@ -1633,7 +1646,11 @@ export default function Page() {
                           {config.settings.securityPin || "----"}
                         </div>
                       </div>
-                      <Button variant="outline" onClick={() => window.confirm("Generate a new PIN and disconnect remote devices?") && api?.refreshPin?.()}>
+                      <Button variant="outline" onClick={async () => {
+                        if (!window.confirm("Generate a new PIN and disconnect remote devices?")) return
+                        const pin = await api?.refreshPin?.()
+                        if (typeof pin === "string") notify("success", `New PIN: ${pin}`, "pin")
+                      }}>
                         <ArrowClockwise />
                         Refresh
                       </Button>
@@ -1642,19 +1659,13 @@ export default function Page() {
                       label="Require PIN for controllers"
                       icon={<DeviceMobile className="size-4" />}
                       checked={config.settings.requirePinController !== false}
-                      onCheckedChange={(checked) => {
-                        updateSettings({ requirePinController: checked })
-                        api?.saveSettings({ requirePinController: checked })
-                      }}
+                      onCheckedChange={(checked) => changeSettings({ requirePinController: checked }, "PIN setting")}
                     />
                     <VisibilityRow
                       label="Require PIN for projectors"
                       icon={<Broadcast className="size-4" />}
                       checked={config.settings.requirePinProjector !== false}
-                      onCheckedChange={(checked) => {
-                        updateSettings({ requirePinProjector: checked })
-                        api?.saveSettings({ requirePinProjector: checked })
-                      }}
+                      onCheckedChange={(checked) => changeSettings({ requirePinProjector: checked }, "PIN setting")}
                     />
                   </div>
                   <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
@@ -1668,7 +1679,9 @@ export default function Page() {
                           variant="outline"
                           onClick={async () => {
                             const url = await api?.startTunnel?.()
-                            if (url) setConfig((current) => ({ ...current, tunnelUrl: url }))
+                            if (!url) return notify("error", "The public tunnel did not start.", "tunnel")
+                            setConfig((current) => ({ ...current, tunnelUrl: url }))
+                            notify("success", "Public tunnel is on", "tunnel")
                           }}
                         >
                           <GlobeHemisphereWest />
@@ -1680,6 +1693,7 @@ export default function Page() {
                           onClick={async () => {
                             await api?.stopTunnel?.()
                             setConfig((current) => ({ ...current, tunnelUrl: null }))
+                            notify("success", "Public tunnel is off", "tunnel")
                           }}
                         >
                           Stop
@@ -1693,7 +1707,6 @@ export default function Page() {
                       </Button>
                     )}
                   </div>
-                  {copyStatus && <div className="text-sm text-muted-foreground">{copyStatus}</div>}
                 </CardContent>
               </Card>
 
@@ -1727,14 +1740,17 @@ export default function Page() {
                                 </div>
                               </div>
                               {isBlocked ? (
-                                <Button size="sm" variant="outline" onClick={() => api?.unblockDevice?.(device.deviceId)}>
+                                <Button size="sm" variant="outline" onClick={() => confirmSave("Device access", api?.unblockDevice?.(device.deviceId))}>
                                   Unblock
                                 </Button>
                               ) : (
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => window.confirm("Block this remote device?") && api?.blockDevice?.(device.id, device.deviceId)}
+                                  onClick={() =>
+                                    window.confirm("Block this remote device?") &&
+                                    confirmSave("Device access", api?.blockDevice?.(device.id, device.deviceId))
+                                  }
                                 >
                                   <Prohibit />
                                   Block
@@ -1763,28 +1779,34 @@ export default function Page() {
                   label="Auto-advance"
                   icon={<ArrowsClockwise className="size-4" />}
                   checked={config.settings.autoAdvance}
-                  onCheckedChange={(checked) => updateSettings({ autoAdvance: checked })}
+                  onCheckedChange={(checked) => changeSettings({ autoAdvance: checked })}
                 />
                 <VisibilityRow
                   label="TTS announcements"
                   icon={<BellRinging className="size-4" />}
                   checked={config.settings.ttsEnabled}
-                  onCheckedChange={(checked) => {
-                    updateSettings({ ttsEnabled: checked })
-                    api?.saveSettings({ ttsEnabled: checked })
-                  }}
+                  onCheckedChange={(checked) => changeSettings({ ttsEnabled: checked })}
                 />
                 <VisibilityRow
                   label="Read playlist titles"
                   icon={<Broadcast className="size-4" />}
                   checked={config.settings.readPlaylistTitle}
-                  onCheckedChange={(checked) => {
-                    updateSettings({ readPlaylistTitle: checked })
-                    api?.saveSettings({ readPlaylistTitle: checked })
-                  }}
+                  onCheckedChange={(checked) => changeSettings({ readPlaylistTitle: checked })}
+                />
+                <Field label="Start delay">
+                  <DelayPicker
+                    value={config.settings.startDelaySec ?? 0}
+                    onChange={(seconds) => changeSettings({ startDelaySec: seconds ?? 0 })}
+                  />
+                </Field>
+                <VisibilityRow
+                  label="Beep during start delay"
+                  icon={<SpeakerHigh className="size-4" />}
+                  checked={config.settings.startBeep !== false}
+                  onCheckedChange={(checked) => changeSettings({ startBeep: checked })}
                 />
                 <Field label="Alarm sound">
-                  <Select value={config.settings.alarmSound} onValueChange={(value) => updateSettings({ alarmSound: value })}>
+                  <Select value={config.settings.alarmSound} onValueChange={(value) => changeSettings({ alarmSound: value })}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
@@ -1797,7 +1819,11 @@ export default function Page() {
                   </Select>
                 </Field>
                 <Field label="Milestones">
-                  <Input value={milestonesDraft} onChange={(event) => setMilestonesDraft(event.target.value)} placeholder="10m, 5m, 2m, 60s, 30s" />
+                  <CommitInput
+                    value={(config.settings.milestones || []).map(formatMilestone).join(", ")}
+                    onCommit={(text) => changeSettings({ milestones: parseMilestones(text) })}
+                    placeholder="1h, 10m, 5m, 60s, 30s"
+                  />
                 </Field>
                 <div className="grid grid-cols-2 gap-2">
                   <Button
@@ -1817,10 +1843,6 @@ export default function Page() {
                     Test
                   </Button>
                 </div>
-                  <Button onClick={saveSettings}>
-                    <FloppyDisk />
-                    Save Settings
-                  </Button>
                 </CardContent>
               </Card>
 
@@ -1879,10 +1901,7 @@ export default function Page() {
                     label="NDI® output"
                     icon={<Broadcast className="size-4" />}
                     checked={Boolean(config.settings.ndiEnabled)}
-                    onCheckedChange={(checked) => {
-                      updateSettings({ ndiEnabled: checked })
-                      api?.saveSettings({ ndiEnabled: checked })
-                    }}
+                    onCheckedChange={(checked) => changeSettings({ ndiEnabled: checked }, "NDI output")}
                   />
                   <p className="text-xs text-muted-foreground">
                     {ndiStatus?.error
@@ -1931,23 +1950,23 @@ export default function Page() {
                   <Separator />
                   <div className="grid gap-3 md:grid-cols-2">
                     <Field label="Yellow warning seconds">
-                      <Input
+                      <CommitInput
                         inputMode="numeric"
-                        value={Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000)}
-                        onChange={(event) =>
-                          updateSettings({
-                            wrapUp: { ...config.settings.wrapUp, yellowMs: Math.max(0, parseNumber(event.target.value)) * 1000 },
+                        value={String(Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000))}
+                        onCommit={(text) =>
+                          changeSettings({
+                            wrapUp: { ...config.settings.wrapUp, yellowMs: Math.max(0, parseNumber(text)) * 1000 },
                           })
                         }
                       />
                     </Field>
                     <Field label="Red warning seconds">
-                      <Input
+                      <CommitInput
                         inputMode="numeric"
-                        value={Math.floor((config.settings.wrapUp.redMs || 30000) / 1000)}
-                        onChange={(event) =>
-                          updateSettings({
-                            wrapUp: { ...config.settings.wrapUp, redMs: Math.max(0, parseNumber(event.target.value)) * 1000 },
+                        value={String(Math.floor((config.settings.wrapUp.redMs || 30000) / 1000))}
+                        onCommit={(text) =>
+                          changeSettings({
+                            wrapUp: { ...config.settings.wrapUp, redMs: Math.max(0, parseNumber(text)) * 1000 },
                           })
                         }
                       />
@@ -1958,25 +1977,72 @@ export default function Page() {
                       label="Flash on red"
                       icon={<Lightning className="size-4" />}
                       checked={config.settings.wrapUp.flashOnRed}
-                      onCheckedChange={(checked) => updateSettings({ wrapUp: { ...config.settings.wrapUp, flashOnRed: checked } })}
+                      onCheckedChange={(checked) => changeSettings({ wrapUp: { ...config.settings.wrapUp, flashOnRed: checked } })}
                     />
                     <VisibilityRow
                       label="Flash in overtime"
                       icon={<Lightning className="size-4" />}
                       checked={config.settings.wrapUp.flashOnOvertime}
-                      onCheckedChange={(checked) => updateSettings({ wrapUp: { ...config.settings.wrapUp, flashOnOvertime: checked } })}
+                      onCheckedChange={(checked) => changeSettings({ wrapUp: { ...config.settings.wrapUp, flashOnOvertime: checked } })}
                     />
                     <VisibilityRow
                       label="Sound warnings"
                       icon={<BellRinging className="size-4" />}
                       checked={config.settings.wrapUp.soundOnYellow || config.settings.wrapUp.soundOnRed}
                       onCheckedChange={(checked) =>
-                        updateSettings({
+                        changeSettings({
                           wrapUp: { ...config.settings.wrapUp, soundOnYellow: checked, soundOnRed: checked },
                         })
                       }
                     />
                   </div>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle>Notifications</CardTitle>
+                  <CardDescription>Where confirmations and errors appear on this device.</CardDescription>
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                  <Field label="Position">
+                    <Select
+                      value={notificationPrefs.position}
+                      onValueChange={(value) => {
+                        setToastPrefs({ position: value as ToastPosition })
+                        notify("success", "Notifications appear here", "prefs")
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="top-left">Top left</SelectItem>
+                        <SelectItem value="top">Top center</SelectItem>
+                        <SelectItem value="top-right">Top right</SelectItem>
+                        <SelectItem value="bottom-left">Bottom left</SelectItem>
+                        <SelectItem value="bottom">Bottom center</SelectItem>
+                        <SelectItem value="bottom-right">Bottom right</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <Field label="Size">
+                    <Select
+                      value={notificationPrefs.size}
+                      onValueChange={(value) => {
+                        setToastPrefs({ size: value as ToastSize })
+                        notify("success", "This is the new size", "prefs")
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="normal">Normal</SelectItem>
+                        <SelectItem value="large">Large</SelectItem>
+                        <SelectItem value="extra-large">Extra large</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
                 </CardContent>
               </Card>
               <UpdateCard />
@@ -2005,22 +2071,17 @@ export default function Page() {
                   placeholder="Production cues for this segment..."
                 />
               </Field>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Minutes">
-                  <Input
-                    inputMode="numeric"
-                    value={playlistDraft.minutes}
-                    onChange={(event) => setPlaylistDraft((current) => ({ ...current, minutes: parseNumber(event.target.value) }))}
-                  />
-                </Field>
-                <Field label="Seconds">
-                  <Input
-                    inputMode="numeric"
-                    value={playlistDraft.seconds}
-                    onChange={(event) => setPlaylistDraft((current) => ({ ...current, seconds: parseNumber(event.target.value) }))}
-                  />
-                </Field>
-              </div>
+              <DurationInput
+                value={itemSeconds(playlistDraft)}
+                onChange={(total) => setPlaylistDraft((current) => ({ ...current, ...splitDuration(total) }))}
+              />
+              <Field label="Start delay">
+                <DelayPicker
+                  allowDefault
+                  value={playlistDraft.delaySec}
+                  onChange={(delaySec) => setPlaylistDraft((current) => ({ ...current, delaySec }))}
+                />
+              </Field>
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setPlaylistDialogOpen(false)}>
@@ -2061,6 +2122,7 @@ export default function Page() {
           </DialogContent>
         </Dialog>
       </div>
+      <Toaster />
     </main>
   )
 }

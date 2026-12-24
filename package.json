@@ -93,7 +93,7 @@
     "dist:mac-intel": "electron-builder --mac --x64 --publish never",
     "dist:mac-arm": "electron-builder --mac --arm64 --publish never",
     "dist:win": "electron-builder --win --x64 --publish never",
-    "test": "node --test test/updates.test.js test/timer-engine.test.js test/config-store.test.js"
+    "test": "node --test test/updates.test.js test/timer-engine.test.js test/config-store.test.js test/duration.test.js"
   },
   "devDependencies": {
     "electron": "^39.2.4",
