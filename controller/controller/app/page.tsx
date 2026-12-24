@@ -1,18 +1,14 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import QRCode from "qrcode"
 import {
   ArrowClockwise,
   ArrowsClockwise,
   BellRinging,
   Broadcast,
-  CaretLeft,
-  CaretRight,
   Clock,
   Copy,
   DeviceMobile,
-  Eraser,
   Eye,
   EyeSlash,
   FloppyDisk,
@@ -58,24 +54,39 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { AlarmSettings } from "@/components/alarm-settings"
+import { Attention, defaultAttention, type AttentionFavorite, type AttentionOptions } from "@/components/attention"
+import { BackgroundSettings, defaultBackground, type Background } from "@/components/background-settings"
+import { CommitInput } from "@/components/commit-input"
+import { ConnectLinks, type NetworkStatus } from "@/components/connect"
+import { DelayPicker } from "@/components/delay-picker"
+import { DurationInput } from "@/components/duration-input"
+import { TextSize, type Size } from "@/components/text-size"
+import { Playlist, type PlaylistItem } from "@/components/playlist"
+import { defaultShow, ShowSettings, type Show } from "@/components/show-settings"
+import { Toaster, useToastState } from "@/components/toaster"
 import { UpdateBanner, UpdateCard } from "@/components/updates"
-import { playAlarm, stopAlarm, unlockAudio } from "@/lib/alarm"
+import { defaultAlarm, playAlarm, stopAlarm, unlockAudio, type AlarmSettings as Alarm } from "@/lib/alarm"
+import type { MediaApi } from "@/lib/media"
 import { copyToClipboard } from "@/lib/clipboard"
+import { describeDuration, formatTime, joinDuration, parseDuration, splitDuration } from "@/lib/duration"
+import { confirmSave, notify, setToastPrefs, type ToastPosition, type ToastSize } from "@/lib/notify"
 
 type Appearance = {
-  timerSize: string
+  timerSize: Size
   timerColor: string
   timerFont: string
-  titleSize: string
+  titleSize: Size
   titleColor: string
   titleFont?: string
-  notesSize: string
+  notesSize: Size
   notesColor: string
   notesFont?: string
-  clockSize: string
+  clockSize: Size
   clockColor: string
   barColor: string
-  barHeight: string
+  barHeight: Size
+  background?: Background
 }
 
 type Visibility = {
@@ -86,18 +97,10 @@ type Visibility = {
   showNotes: boolean
 }
 
-type PlaylistItem = {
-  title: string
-  notes?: string
-  minutes: number
-  seconds: number
-  yellowSec?: number
-  redSec?: number
-}
-
 type Preset = {
   id: string
   title?: string
+  hours?: number
   minutes: number
   seconds: number
   yellowSec?: number
@@ -143,11 +146,17 @@ type ProjectorStatus = {
 type AppConfig = {
   customPresets?: Preset[]
   localUrl?: string
+  hostUrl?: string
   tunnelUrl?: string | null
   settings: {
     autoAdvance: boolean
+    startDelaySec?: number
+    show?: Show
+    attention?: AttentionOptions
+    attentionFavorites?: AttentionFavorite[]
     ttsEnabled: boolean
     alarmSound: string
+    alarm?: Alarm
     readPlaylistTitle: boolean
     ndiEnabled?: boolean
     appearance: Appearance
@@ -164,6 +173,8 @@ type AppConfig = {
     requirePinController?: boolean
     playlists?: PlaylistItem[]
     requirePinProjector?: boolean
+    loginHours?: number
+    networkAddress?: string
     blockedDevices?: string[]
     messages?: StageMessage[]
     activeMessageId?: string | null
@@ -180,6 +191,12 @@ type TimerState = {
   totalMs: number
   isRunning: boolean
   isPaused: boolean
+  isStarting?: boolean
+  transition?: { totalMs: number; remainingMs: number; held: boolean } | null
+  attention?: AttentionOptions | null
+  startsInMs?: number
+  showEnded?: boolean
+  network?: NetworkStatus
   isOvertime: boolean
   overtimeMs: number
   customTitle?: string
@@ -200,14 +217,19 @@ type NdiStatus = {
   error: string | null
 }
 
-type TimerApi = {
+type TimerApi = MediaApi & {
   isRemote?: boolean
   start: (data: unknown) => unknown
   pause: () => unknown
   resume: () => unknown
   reset: () => unknown
   seek?: (ms: number) => unknown
-  flash?: () => unknown
+  flash?: (options?: AttentionOptions) => unknown
+  stopFlash?: () => unknown
+  onFlash?: (cb: (options?: AttentionOptions & { stop?: boolean }) => void) => void
+  skipTransition?: () => unknown
+  toggleHold?: () => unknown
+  previewTransition?: () => unknown
   savePreset?: (preset: Preset) => unknown
   deletePreset?: (id: string) => unknown
   setTitle: (title: string) => unknown
@@ -217,6 +239,7 @@ type TimerApi = {
   onUpdate: (cb: (state: TimerState) => void) => void
   onConfigUpdate: (cb: (config: AppConfig) => void) => void
   onFinished?: (cb: () => void) => void
+  onConnection?: (cb: (connected: boolean) => void) => void
   startTunnel?: () => Promise<string | null>
   stopTunnel?: () => Promise<boolean>
   refreshPin?: () => Promise<unknown>
@@ -229,6 +252,9 @@ type TimerApi = {
   onNdiStatus?: (cb: (status: NdiStatus) => void) => void
   controlProjector?: (action: string, data?: Record<string, unknown>) => unknown
   register?: (pin: string) => unknown
+  onNetwork?: (cb: (network: NetworkStatus) => void) => void
+  signOutAll?: () => unknown
+  openExternal?: (url: string) => unknown
   copyText?: (text: string) => Promise<unknown>
 }
 
@@ -254,19 +280,20 @@ type SocketLike = {
 }
 
 const defaultAppearance: Appearance = {
-  timerSize: "24vw",
+  timerSize: 50,
   timerColor: "#ffffff",
   timerFont: "Outfit",
-  titleSize: "6vh",
+  titleSize: 50,
   titleColor: "#ffffff",
   titleFont: "Outfit",
-  notesSize: "4.5vh",
+  notesSize: 50,
   notesColor: "#ffffff",
   notesFont: "Outfit",
-  clockSize: "17vh",
+  clockSize: 50,
   clockColor: "#f2f2f2",
   barColor: "#3b82f6",
-  barHeight: "12px",
+  barHeight: 50,
+  background: defaultBackground,
 }
 
 const defaultVisibility: Visibility = {
@@ -320,28 +347,19 @@ const defaultConfig: AppConfig = {
   },
 }
 
-function formatTime(ms: number) {
-  const totalSeconds = Math.floor(Math.abs(ms) / 1000)
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
-}
-
-function clampNumber(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value))
-}
-
 function parseNumber(value: string | number | undefined, fallback = 0) {
   const next = Number.parseInt(String(value ?? ""), 10)
   return Number.isFinite(next) ? next : fallback
 }
 
-function durationMs(item: Pick<PlaylistItem, "minutes" | "seconds">) {
-  return Math.max(0, (parseNumber(item.minutes) * 60 + parseNumber(item.seconds)) * 1000)
+function itemSeconds(item: Pick<PlaylistItem, "hours" | "minutes" | "seconds">) {
+  return Math.max(0, joinDuration(item))
 }
 
-function formatDuration(item: Pick<PlaylistItem, "minutes" | "seconds">) {
-  return `${parseNumber(item.minutes)}m ${String(parseNumber(item.seconds)).padStart(2, "0")}s`
+function toHexColor(color: string) {
+  const rgb = color.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/)
+  if (!rgb) return color
+  return `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, "0")).join("")}`
 }
 
 function buildWrapUp(
@@ -360,31 +378,22 @@ function buildWrapUp(
 }
 
 function formatMilestone(seconds: number) {
-  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60}m`
-  return `${seconds}s`
+  return describeDuration(seconds)
 }
 
 function milestoneSpeech(totalSeconds: number) {
-  const mins = Math.floor(totalSeconds / 60)
-  const secs = totalSeconds % 60
-  const parts = [
-    mins ? `${mins} ${mins === 1 ? "minute" : "minutes"}` : "",
-    secs ? `${secs} ${secs === 1 ? "second" : "seconds"}` : "",
-  ].filter(Boolean)
-  return `${parts.join(" ")} remaining`
+  const { hours, minutes, seconds } = splitDuration(totalSeconds)
+  const say = (count: number, unit: string) => (count ? `${count} ${unit}${count === 1 ? "" : "s"}` : "")
+  return `${[say(hours, "hour"), say(minutes, "minute"), say(seconds, "second")].filter(Boolean).join(" ")} remaining`
 }
 
+// A bare number means seconds.
 function parseMilestones(value: string) {
   return value
     .split(",")
-    .map((part) => part.trim().toLowerCase())
-    .filter(Boolean)
-    .map((part) => {
-      if (part.endsWith("m")) return parseNumber(part, 0) * 60
-      if (part.endsWith("s")) return parseNumber(part, 0)
-      return parseNumber(part, 0)
-    })
+    .map((part) => parseDuration(part) ?? parseNumber(part.trim(), 0))
     .filter((seconds) => seconds > 0)
+    .sort((a, b) => b - a)
 }
 
 function normalizeFontValue(value?: string) {
@@ -411,17 +420,19 @@ function displayOptionLabel(display: ProjectorDisplay, index: number, currentDis
   return [label, resolution, meta.join(" - ")].filter(Boolean).join(" - ")
 }
 
-function normalizeCssLength(value: string, fallback: string, defaultUnit: string) {
-  const raw = String(value || "").trim()
-  if (!raw) return fallback
-  if (/^-?\d+(\.\d+)?$/.test(raw)) return `${raw}${defaultUnit}`
-  return raw
-}
-
 function createRemoteTimerApi(): TimerApi | undefined {
   if (!window.io) return undefined
 
   const socket = window.io()
+  // Asks the host to change something and waits to hear how it went.
+  const request = (event: string, payload: unknown) =>
+    new Promise((resolve) => {
+      const timeout = setTimeout(() => resolve({ ok: false, error: "No reply from the host." }), 5000)
+      socket.emit(event, payload, (reply: unknown) => {
+        clearTimeout(timeout)
+        resolve(reply)
+      })
+    })
   const getDeviceId = () => {
     const key = "remote_device_id"
     const saved = window.localStorage.getItem(key)
@@ -430,6 +441,11 @@ function createRemoteTimerApi(): TimerApi | undefined {
     window.localStorage.setItem(key, next)
     return next
   }
+
+  const SESSION_KEY = "controller_session"
+  const register = (proof: { pin?: string; token?: string }) =>
+    socket.emit("register", { ...proof, clientType: "controller", deviceId: getDeviceId(), userAgent: navigator.userAgent })
+  const resume = () => register({ token: window.localStorage.getItem(SESSION_KEY) || undefined })
 
   socket.on("connect", () => {
     socket.emit("timer:identify", { deviceId: getDeviceId(), userAgent: navigator.userAgent })
@@ -444,32 +460,26 @@ function createRemoteTimerApi(): TimerApi | undefined {
         return
       }
 
-      const savedPin = window.sessionStorage.getItem("production_pin")
-      if (savedPin) {
-        socket.emit("register", {
-          pin: savedPin,
-          clientType: "controller",
-          deviceId: getDeviceId(),
-          userAgent: navigator.userAgent,
-        })
-        return
-      }
+      if (window.localStorage.getItem(SESSION_KEY)) return resume()
 
       window.dispatchEvent(new CustomEvent("timer:authRequired"))
     })
   })
 
-  socket.on("registered", ({ success, error }: { success?: boolean; error?: string }) => {
+  socket.on("registered", ({ success, error, token }: { success?: boolean; error?: string; token?: string }) => {
     if (success) {
+      if (token) window.localStorage.setItem(SESSION_KEY, token)
       window.dispatchEvent(new CustomEvent("timer:authSuccess"))
     } else {
-      window.sessionStorage.removeItem("production_pin")
-      window.dispatchEvent(new CustomEvent("timer:authRequired", { detail: error || "Invalid PIN" }))
+      window.localStorage.removeItem(SESSION_KEY)
+      window.dispatchEvent(new CustomEvent("timer:authRequired", { detail: error }))
     }
   })
 
   socket.on("auth:error", (message: string) => {
-    window.sessionStorage.removeItem("production_pin")
+    // A request can beat the login after a reconnect, so try the saved one first.
+    if (message === "Authentication required" && window.localStorage.getItem(SESSION_KEY)) return resume()
+    window.localStorage.removeItem(SESSION_KEY)
     window.dispatchEvent(new CustomEvent("timer:authRequired", { detail: message }))
   })
 
@@ -480,12 +490,20 @@ function createRemoteTimerApi(): TimerApi | undefined {
     resume: () => socket.emit("timer:resume"),
     reset: () => socket.emit("timer:reset"),
     seek: (ms) => socket.emit("timer:seek", ms),
-    flash: () => socket.emit("timer:flash"),
-    savePreset: (preset) => socket.emit("timer:savePreset", preset),
-    deletePreset: (id) => socket.emit("timer:deletePreset", id),
+    flash: (options) => socket.emit("timer:flash", options),
+    stopFlash: () => socket.emit("timer:stopFlash"),
+    onFlash: (cb) => socket.on("timer:flash", cb as never),
+    skipTransition: () => socket.emit("timer:skipTransition"),
+    toggleHold: () => socket.emit("timer:toggleHold"),
+    previewTransition: () => socket.emit("timer:previewTransition"),
+    mediaToken: () => request("timer:mediaToken", null),
+    listMedia: () => request("timer:listMedia", null),
+    deleteMedia: (name) => request("timer:deleteMedia", name),
+    savePreset: (preset) => request("timer:savePreset", preset),
+    deletePreset: (id) => request("timer:deletePreset", id),
     setTitle: (title) => socket.emit("timer:setTitle", title),
     setNotes: (notes) => socket.emit("timer:setNotes", notes),
-    saveSettings: (settings) => socket.emit("timer:saveSettings", settings),
+    saveSettings: (settings) => request("timer:saveSettings", settings),
     getState: () =>
       new Promise((resolve) => {
         socket.emit("timer:getState", (state: TimerState) => resolve(state))
@@ -511,22 +529,20 @@ function createRemoteTimerApi(): TimerApi | undefined {
         socket.once("timer:devicesUpdate", (devices: RemoteDevice[]) => resolve(devices || []))
         socket.emit("timer:getDevices")
       }),
-    blockDevice: (socketId, deviceId) => socket.emit("timer:blockDevice", { socketId, deviceId }),
-    unblockDevice: (deviceId) => socket.emit("timer:unblockDevice", deviceId),
+    blockDevice: (socketId, deviceId) => request("timer:blockDevice", { socketId, deviceId }),
+    unblockDevice: (deviceId) => request("timer:unblockDevice", deviceId),
+    onConnection: (cb) => {
+      socket.on("connect", () => cb(true))
+      socket.on("disconnect", () => cb(false))
+    },
     onDevicesUpdate: (cb) => socket.on("timer:devicesUpdate", cb as never),
     onProjectorStatus: (cb) => socket.on("timer:projectorStatus", cb as never),
     onSpeak: (cb) => socket.on("timer:speak", cb as never),
     onNdiStatus: (cb) => socket.on("timer:ndiStatus", cb as never),
     controlProjector: (action, data) => socket.emit("timer:controlProjector", action, data),
-    register: (pin) => {
-      window.sessionStorage.setItem("production_pin", pin)
-      socket.emit("register", {
-        pin,
-        clientType: "controller",
-        deviceId: getDeviceId(),
-        userAgent: navigator.userAgent,
-      })
-    },
+    register: (pin) => register({ pin }),
+    onNetwork: (cb) => socket.on("timer:network", cb as never),
+    signOutAll: () => socket.emit("timer:signOutAll"),
   }
 }
 
@@ -575,27 +591,21 @@ export default function Page() {
   const [api, setApi] = useState<TimerApi | null>(null)
   const [state, setState] = useState<TimerState>(emptyState)
   const [config, setConfig] = useState<AppConfig>(defaultConfig)
-  const [minutes, setMinutes] = useState("5")
-  const [seconds, setSeconds] = useState("0")
+  const [duration, setDuration] = useState(300)
   const [title, setTitle] = useState("")
   const [notes, setNotes] = useState("")
   const [appearance, setAppearance] = useState<Appearance>(defaultAppearance)
   const [visibility, setVisibility] = useState<Visibility>(defaultVisibility)
   const [connection, setConnection] = useState("Connecting")
-  const [playlistDraft, setPlaylistDraft] = useState<PlaylistItem>({
-    title: "",
-    notes: "",
-    minutes: 10,
-    seconds: 0,
-  })
-  const [playlistDialogOpen, setPlaylistDialogOpen] = useState(false)
-  const [milestonesDraft, setMilestonesDraft] = useState("")
   const [devices, setDevices] = useState<RemoteDevice[]>([])
   const [projectorStatus, setProjectorStatus] = useState<ProjectorStatus>({ active: false, displays: [] })
   const [ndiStatus, setNdiStatus] = useState<NdiStatus | null>(null)
   const [muted, setMuted] = useState(false)
-  const [copyStatus, setCopyStatus] = useState("")
-  const [qrDataUrl, setQrDataUrl] = useState("")
+  const [network, setNetwork] = useState<NetworkStatus>()
+  const [lostConnection, setLostConnection] = useState(false)
+  const [attentionActive, setAttentionActive] = useState(false)
+  const attentionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const notificationPrefs = useToastState()
   const [authRequired, setAuthRequired] = useState(false)
   const [authError, setAuthError] = useState("")
   const [pinDraft, setPinDraft] = useState("")
@@ -606,6 +616,10 @@ export default function Page() {
   const mutedRef = useRef(muted)
   const configRef = useRef(config)
   const lastMilestoneRef = useRef<number | null>(null)
+  const wasOvertimeRef = useRef(false)
+  const appearanceRef = useRef(appearance)
+  const appearanceEditedAtRef = useRef(0)
+  const appearanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     mutedRef.current = muted
@@ -640,8 +654,10 @@ export default function Page() {
 
   const followTimer = useCallback(
     (next: TimerState) => {
-      if (!next.isRunning) stopAlarm()
-      if (!next.isRunning || next.isOvertime) {
+      // Stopping or restarting silences the alarm; the show moving on does not.
+      if ((wasOvertimeRef.current && !next.isOvertime && !next.showEnded) || (!next.isRunning && !next.showEnded)) stopAlarm()
+      wasOvertimeRef.current = next.isOvertime
+      if (!next.isRunning || next.isOvertime || next.isStarting) {
         lastMilestoneRef.current = null
         return
       }
@@ -654,6 +670,21 @@ export default function Page() {
     },
     [speak],
   )
+
+  const receiveAppearance = useCallback((saved: Appearance) => {
+    if (Date.now() - appearanceEditedAtRef.current < 800) return
+    appearanceRef.current = { ...defaultAppearance, ...saved }
+    setAppearance(appearanceRef.current)
+  }, [])
+
+  const trackAttention = useCallback((options?: (AttentionOptions & { stop?: boolean }) | null) => {
+    if (attentionTimerRef.current) clearTimeout(attentionTimerRef.current)
+    const active = Boolean(options && !options.stop)
+    setAttentionActive(active)
+    if (active && options?.durationSec) {
+      attentionTimerRef.current = setTimeout(() => setAttentionActive(false), options.durationSec * 1000)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -675,35 +706,38 @@ export default function Page() {
         if (nextState.projectorStatus) setProjectorStatus(nextState.projectorStatus)
         if (nextState.config) {
           setConfig(nextState.config)
-          setAppearance({ ...defaultAppearance, ...nextState.config.settings.appearance })
+          receiveAppearance(nextState.config.settings.appearance)
           setVisibility({ ...defaultVisibility, ...nextState.config.settings.visibility })
-          setMilestonesDraft((nextState.config.settings.milestones || []).map(formatMilestone).join(", "))
         }
       })
       bridge.onConfigUpdate((nextConfig) => {
         setConfig(nextConfig)
-        setAppearance({ ...defaultAppearance, ...nextConfig.settings.appearance })
+        receiveAppearance(nextConfig.settings.appearance)
         setVisibility({ ...defaultVisibility, ...nextConfig.settings.visibility })
-        setMilestonesDraft((nextConfig.settings.milestones || []).map(formatMilestone).join(", "))
       })
       bridge.onDevicesUpdate?.(setDevices)
+      bridge.onConnection?.((connected) => setLostConnection(!connected))
       bridge.onProjectorStatus?.(setProjectorStatus)
+      bridge.onFlash?.(trackAttention)
+      bridge.onNetwork?.(setNetwork)
       bridge.onSpeak?.(speak)
       bridge.onNdiStatus?.(setNdiStatus)
       bridge.onFinished?.(() => {
-        if (!mutedRef.current) playAlarm(configRef.current.settings.alarmSound)
+        const { alarmSound, alarm = defaultAlarm } = configRef.current.settings
+        if (!mutedRef.current && alarm.output !== "projector") playAlarm(alarmSound, alarm)
         speak("Time is up")
       })
       bridge.getState().then((nextState) => {
+        trackAttention(nextState.attention)
+        setNetwork(nextState.network)
         if (cancelled) return
         setState(nextState)
         if (nextState.projectorStatus) setProjectorStatus(nextState.projectorStatus)
         if (nextState.ndiStatus) setNdiStatus(nextState.ndiStatus)
         const nextConfig = nextState.config || defaultConfig
         setConfig(nextConfig)
-        setAppearance({ ...defaultAppearance, ...nextConfig.settings.appearance })
+        receiveAppearance(nextConfig.settings.appearance)
         setVisibility({ ...defaultVisibility, ...nextConfig.settings.visibility })
-        setMilestonesDraft((nextConfig.settings.milestones || []).map(formatMilestone).join(", "))
         setTitle(nextState.currentTitle || nextState.customTitle || "")
         setNotes(String(nextState.customNotes || ""))
       })
@@ -715,8 +749,9 @@ export default function Page() {
       cancelled = true
       if (retry) clearTimeout(retry)
     }
-  }, [speak, followTimer])
+  }, [speak, followTimer, receiveAppearance, trackAttention])
 
+  const startsIn = state.isStarting ? Math.ceil((state.startsInMs || 0) / 1000) : 0
   const displayTime = state.isOvertime ? `-${formatTime(state.overtimeMs)}` : formatTime(state.remainingMs)
   const progress = useMemo(() => {
     if (!state.totalMs) return 0
@@ -725,7 +760,7 @@ export default function Page() {
   }, [state.isOvertime, state.remainingMs, state.totalMs])
   const elapsedMs = state.isOvertime ? state.totalMs : Math.max(0, state.totalMs - state.remainingMs)
   const timerLive = state.isRunning || state.isPaused
-  const draftSeconds = Math.max(0, parseNumber(minutes) * 60 + parseNumber(seconds))
+  const draftSeconds = duration
   // While setting a duration the range is at least an hour, and holds still during a drag.
   const sliderMax = timerLive
     ? Math.max(state.totalMs, 1000)
@@ -736,8 +771,7 @@ export default function Page() {
     setDragMs(value)
     if (timerLive) return
     setDragStartSeconds((current) => current ?? draftSeconds)
-    setMinutes(String(Math.floor(value / 60000)))
-    setSeconds(String(Math.floor(value / 1000) % 60))
+    setDuration(Math.floor(value / 1000))
   }
 
   const releaseSlider = (value: number) => {
@@ -754,29 +788,11 @@ export default function Page() {
   const presets = config.customPresets || []
   const messages = config.settings.messages || []
   const activePlaylistIndex = state.currentPlaylistIndex ?? -1
-  const localControllerUrl =
-    config.localUrl || (typeof window !== "undefined" ? `${window.location.origin}` : "http://localhost:8321")
-  const localProjectorUrl = `${localControllerUrl.replace(/\/$/, "")}/projector`
-  const qrTargetUrl = config.tunnelUrl ? `${config.tunnelUrl.replace(/\/$/, "")}/projector` : localProjectorUrl
+  const linkBase = config.tunnelUrl || config.localUrl || ""
   const projectorDisplays = projectorStatus.displays?.length
     ? projectorStatus.displays
     : projectorStatus.allDisplays || []
   const selectedProjectorDisplayId = projectorStatus.displayId ?? projectorDisplays[0]?.id
-
-  useEffect(() => {
-    let cancelled = false
-    QRCode.toDataURL(qrTargetUrl, {
-      errorCorrectionLevel: "M",
-      margin: 2,
-      width: 220,
-      color: { dark: "#111111", light: "#ffffff" },
-    }).then((url) => {
-      if (!cancelled) setQrDataUrl(url)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [qrTargetUrl])
 
   useEffect(() => {
     const requireAuth = (event: CustomEvent<string | undefined>) => {
@@ -796,19 +812,48 @@ export default function Page() {
     }
   }, [])
 
-  const saveVisibility = (next: Visibility) => {
-    setVisibility(next)
-    api?.saveSettings({ visibility: next })
+  const updateSettings = (patch: Partial<AppConfig["settings"]>) => {
+    setConfig((current) => ({
+      ...current,
+      settings: {
+        ...current.settings,
+        ...patch,
+      },
+    }))
   }
 
+  // Every change saves at once and is confirmed by the host.
+  const changeSettings = (patch: Partial<AppConfig["settings"]>, label = "Settings") => {
+    updateSettings(patch)
+    confirmSave(label, api?.saveSettings(patch))
+  }
+
+  const saveVisibility = (next: Visibility) => {
+    setVisibility(next)
+    changeSettings({ visibility: next }, "Screen")
+  }
+
+  const cleanAppearance = (draft: Appearance): Appearance => ({
+    ...draft,
+    timerFont: normalizeFontValue(draft.timerFont),
+    titleFont: normalizeFontValue(draft.titleFont),
+    notesFont: normalizeFontValue(draft.notesFont),
+  })
+
+  // Applies as you go: at most one save every 100ms while dragging a color.
   const updateAppearance = (patch: Partial<Appearance>) => {
-    setAppearance((current) => ({ ...current, ...patch }))
+    appearanceRef.current = { ...appearanceRef.current, ...patch }
+    appearanceEditedAtRef.current = Date.now()
+    setAppearance(appearanceRef.current)
+    if (appearanceTimerRef.current) return
+    appearanceTimerRef.current = setTimeout(() => {
+      appearanceTimerRef.current = null
+      confirmSave("Appearance", api?.saveSettings({ appearance: cleanAppearance(appearanceRef.current) }))
+    }, 100)
   }
 
   const startTimer = () => {
-    const mins = Number.parseInt(minutes) || 0
-    const secs = Number.parseInt(seconds) || 0
-    const ms = (mins * 60 + secs) * 1000
+    const ms = duration * 1000
     const wrapUp = buildWrapUp(
       {
         yellowSec: parseNumber(timerYellowSec, 0),
@@ -822,14 +867,13 @@ export default function Page() {
   }
 
   const runPlaylistItem = (item: PlaylistItem, index: number) => {
-    setMinutes(String(item.minutes))
-    setSeconds(String(item.seconds))
+    setDuration(itemSeconds(item))
     setTitle(item.title)
     setNotes(item.notes || "")
     api?.setTitle(item.title)
     api?.setNotes(item.notes || "")
     api?.start({
-      ms: durationMs(item),
+      ms: itemSeconds(item) * 1000,
       index,
       title: item.title,
       notes: item.notes || "",
@@ -838,88 +882,37 @@ export default function Page() {
   }
 
   const savePlaylist = (next: PlaylistItem[]) => {
-    api?.saveSettings({ playlists: next })
     setConfig((current) => ({ ...current, settings: { ...current.settings, playlists: next } }))
-  }
-
-  const addPlaylistItem = () => {
-    const nextItem = {
-      ...playlistDraft,
-      title: playlistDraft.title.trim() || "Untitled timer",
-      minutes: Math.max(0, parseNumber(playlistDraft.minutes)),
-      seconds: clampNumber(parseNumber(playlistDraft.seconds), 0, 59),
-    }
-    savePlaylist([...playlist, nextItem])
-    setPlaylistDraft({ title: "", notes: "", minutes: 10, seconds: 0 })
-    setPlaylistDialogOpen(false)
-  }
-
-  const updatePlaylistItem = (index: number, patch: Partial<PlaylistItem>) => {
-    const next = playlist.map((item, itemIndex) => {
-      if (itemIndex !== index) return item
-      return {
-        ...item,
-        ...patch,
-        seconds: patch.seconds === undefined ? item.seconds : clampNumber(parseNumber(patch.seconds), 0, 59),
-        minutes: patch.minutes === undefined ? item.minutes : Math.max(0, parseNumber(patch.minutes)),
-      }
-    })
-    savePlaylist(next)
-    if (index === activePlaylistIndex && patch.title !== undefined) api?.setTitle(patch.title || "")
-  }
-
-  const removePlaylistItem = (index: number) => {
-    savePlaylist(playlist.filter((_, itemIndex) => itemIndex !== index))
-    if (index === activePlaylistIndex) api?.reset()
-  }
-
-  const runNextPlaylistItem = () => {
-    if (!playlist.length) return
-    const nextIndex = clampNumber(activePlaylistIndex + 1, 0, playlist.length - 1)
-    runPlaylistItem(playlist[nextIndex], nextIndex)
-  }
-
-  const runPreviousPlaylistItem = () => {
-    if (!playlist.length) return
-    const nextIndex = clampNumber(activePlaylistIndex - 1, 0, playlist.length - 1)
-    runPlaylistItem(playlist[nextIndex], nextIndex)
-  }
-
-  const clearPlaylist = () => {
-    if (!window.confirm("Clear the entire playlist lineup?")) return
-    api?.reset()
-    api?.setNotes("")
-    savePlaylist([])
+    return api?.saveSettings({ playlists: next })
   }
 
   const applyPreset = (preset: Preset) => {
-    setMinutes(String(preset.minutes))
-    setSeconds(String(preset.seconds))
+    setDuration(itemSeconds(preset))
     setTitle(preset.title || "")
     setTimerYellowSec(String(preset.yellowSec || Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000)))
     setTimerRedSec(String(preset.redSec || Math.floor((config.settings.wrapUp.redMs || 30000) / 1000)))
   }
 
   const saveCurrentPreset = () => {
-    const mins = Math.max(0, parseNumber(minutes))
-    const secs = clampNumber(parseNumber(seconds), 0, 59)
-    api?.savePreset?.({
-      id: Date.now().toString(),
-      minutes: mins,
-      seconds: secs,
-      title: title || `${mins}m ${secs}s`,
-      yellowSec: Math.max(0, parseNumber(timerYellowSec, 0)),
-      redSec: Math.max(0, parseNumber(timerRedSec, 0)),
-    })
+    confirmSave(
+      "Preset",
+      api?.savePreset?.({
+        id: Date.now().toString(),
+        ...splitDuration(duration),
+        title: title || describeDuration(duration),
+        yellowSec: Math.max(0, parseNumber(timerYellowSec, 0)),
+        redSec: Math.max(0, parseNumber(timerRedSec, 0)),
+      }),
+    )
   }
 
   const showMessage = (message: StageMessage) => {
-    api?.saveSettings({ activeMessageId: message.id })
+    confirmSave("Stage message", api?.saveSettings({ activeMessageId: message.id }))
     api?.setNotes(message)
   }
 
   const saveMessages = (next: StageMessage[], activeMessageId = config.settings.activeMessageId) => {
-    api?.saveSettings({ messages: next, activeMessageId })
+    confirmSave("Messages", api?.saveSettings({ messages: next, activeMessageId }))
     setConfig((current) => ({
       ...current,
       settings: { ...current.settings, messages: next, activeMessageId },
@@ -948,7 +941,7 @@ export default function Page() {
 
   const clearMessage = () => {
     api?.setNotes("")
-    api?.saveSettings({ activeMessageId: null })
+    confirmSave("Stage message", api?.saveSettings({ activeMessageId: null }))
     setConfig((current) => ({ ...current, settings: { ...current.settings, activeMessageId: null } }))
   }
 
@@ -960,67 +953,37 @@ export default function Page() {
 
   const copyText = async (value: string, label: string) => {
     const copied = await copyToClipboard(value)
-    setCopyStatus(copied ? `${label} copied` : `Couldn't copy the ${label}. Select it and copy it by hand.`)
-    setTimeout(() => setCopyStatus(""), copied ? 1500 : 6000)
-  }
-
-  const saveAppearance = () => {
-    const nextAppearance = {
-      ...appearance,
-      timerSize: normalizeCssLength(appearance.timerSize, defaultAppearance.timerSize, "vw"),
-      titleSize: normalizeCssLength(appearance.titleSize, defaultAppearance.titleSize, "vh"),
-      notesSize: normalizeCssLength(appearance.notesSize, defaultAppearance.notesSize, "vh"),
-      clockSize: normalizeCssLength(appearance.clockSize, defaultAppearance.clockSize, "vh"),
-      barHeight: normalizeCssLength(appearance.barHeight, defaultAppearance.barHeight, "px"),
-      timerFont: normalizeFontValue(appearance.timerFont),
-      titleFont: normalizeFontValue(appearance.titleFont),
-      notesFont: normalizeFontValue(appearance.notesFont),
-    }
-    setAppearance(nextAppearance)
-    api?.saveSettings({ appearance: nextAppearance })
+    if (copied) notify("success", `${label} copied`, "copy")
+    else notify("error", `Couldn't copy the ${label}. Select it and copy it by hand.`, "copy")
   }
 
   const resetAppearance = () => {
+    if (appearanceTimerRef.current) clearTimeout(appearanceTimerRef.current)
+    appearanceTimerRef.current = null
+    appearanceEditedAtRef.current = 0
+    appearanceRef.current = defaultAppearance
     setAppearance(defaultAppearance)
-    api?.saveSettings({
-      appearance: defaultAppearance,
-      focusMode: {
-        enabled: false,
-        focusedItem: "timer",
-      },
-    })
+    changeSettings(
+      { appearance: defaultAppearance, focusMode: { enabled: false, focusedItem: "timer" } },
+      "Appearance",
+    )
   }
+
+  const show = { ...defaultShow, ...config.settings.show }
+  const transition = state.transition
+  const upNext = playlist[activePlaylistIndex + 1]
 
   const updateFocusMode = (patch: Partial<NonNullable<AppConfig["settings"]["focusMode"]>>) => {
-    const nextFocus = {
-      enabled: config.settings.focusMode?.enabled ?? false,
-      focusedItem: config.settings.focusMode?.focusedItem ?? "timer",
-      ...patch,
-    }
-    updateSettings({ focusMode: nextFocus })
-    api?.saveSettings({ focusMode: nextFocus })
-  }
-
-  const saveSettings = () => {
-    api?.saveSettings({
-      autoAdvance: config.settings.autoAdvance,
-      ttsEnabled: config.settings.ttsEnabled,
-      readPlaylistTitle: config.settings.readPlaylistTitle,
-      alarmSound: config.settings.alarmSound,
-      milestones: parseMilestones(milestonesDraft),
-      wrapUp: config.settings.wrapUp,
-      visibility,
-    })
-  }
-
-  const updateSettings = (patch: Partial<AppConfig["settings"]>) => {
-    setConfig((current) => ({
-      ...current,
-      settings: {
-        ...current.settings,
-        ...patch,
+    changeSettings(
+      {
+        focusMode: {
+          enabled: config.settings.focusMode?.enabled ?? false,
+          focusedItem: config.settings.focusMode?.focusedItem ?? "timer",
+          ...patch,
+        },
       },
-    }))
+      "Appearance",
+    )
   }
 
   return (
@@ -1034,7 +997,7 @@ export default function Page() {
                 {connection}
               </Badge>
               <Badge variant={state.isRunning ? "default" : "secondary"}>
-                {state.isRunning ? "Running" : state.isPaused ? "Paused" : "Idle"}
+                {state.isStarting ? "Starting" : state.isRunning ? "Running" : state.isPaused ? "Paused" : "Idle"}
               </Badge>
               {projectorStatus.active && (
                 <Badge variant={projectorStatus.isExternal && projectorStatus.onScreen ? "outline" : "destructive"}>
@@ -1045,17 +1008,13 @@ export default function Page() {
                       : "Projector not on external display"}
                 </Badge>
               )}
-              {projectorStatus.active && !projectorStatus.onScreen && (
-                <Button size="sm" variant="outline" onClick={() => api?.controlProjector?.("focus")}>
-                  Bring to front
-                </Button>
-              )}
             </div>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight">Down to Earth</h1>
             <p className="text-sm text-muted-foreground">Production timer controller</p>
           </div>
 
           <div className="grid min-w-0 gap-2 rounded-xl border bg-card px-4 py-3 text-right">
+            {state.isStarting && <div className="text-sm font-medium text-amber-400">Starting in {startsIn}</div>}
             <div className="text-5xl font-semibold tabular-nums tracking-tight">{displayTime}</div>
             <div className="h-1.5 overflow-hidden rounded-full bg-muted">
               <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
@@ -1063,15 +1022,43 @@ export default function Page() {
           </div>
         </header>
 
+        {lostConnection && (
+          <div role="alert" className="rounded-xl bg-red-600 px-4 py-3 text-center text-base font-semibold text-white">
+            Lost connection to the host. Reconnecting…
+          </div>
+        )}
+        {projectorStatus.active && !projectorStatus.onScreen && (
+          <div role="alert" className="flex flex-wrap items-center justify-center gap-3 rounded-xl bg-amber-400 px-4 py-3 text-base font-semibold text-black">
+            The projector is hidden. The audience cannot see the timer.
+            <Button variant="secondary" onClick={() => api?.controlProjector?.("focus")}>
+              Bring to front
+            </Button>
+          </div>
+        )}
+
+        {transition && (
+          <div role="status" aria-label="Transition" className="flex flex-wrap items-center justify-center gap-3 rounded-xl bg-primary px-4 py-3 text-base font-semibold text-primary-foreground">
+            <span>
+              {transition.held ? "Holding before" : "Up next:"} {upNext?.title} · {Math.ceil(transition.remainingMs / 1000)}s
+            </span>
+            <Button variant="secondary" onClick={() => api?.toggleHold?.()}>
+              {transition.held ? "Resume" : "Hold"}
+            </Button>
+            <Button variant="secondary" onClick={() => api?.skipTransition?.()}>
+              Start now
+            </Button>
+          </div>
+        )}
+
         <UpdateBanner />
 
         <Tabs defaultValue="timer" className="grid gap-4">
-          <TabsList className="grid w-full grid-cols-3 md:grid-cols-6 lg:w-fit">
+          <TabsList className="grid h-auto! w-full grid-cols-3 md:grid-cols-6 lg:w-fit">
             <TabsTrigger value="timer">Timer</TabsTrigger>
             <TabsTrigger value="playlist">Playlist</TabsTrigger>
             <TabsTrigger value="messages">Messages</TabsTrigger>
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
-            <TabsTrigger value="output">Output</TabsTrigger>
+            <TabsTrigger value="connect">Connect</TabsTrigger>
             <TabsTrigger value="settings">Settings</TabsTrigger>
           </TabsList>
 
@@ -1082,16 +1069,26 @@ export default function Page() {
                   <CardTitle>Run Timer</CardTitle>
                   <CardDescription>Set a duration and send it to every connected display.</CardDescription>
                   <CardAction>
-                    <Button variant="outline" size="icon" onClick={() => api?.flash?.()} title="Flash projector">
-                      <Lightning />
-                    </Button>
+                    <Attention
+                      options={{ ...defaultAttention, ...config.settings.attention }}
+                      favorites={config.settings.attentionFavorites || []}
+                      active={attentionActive}
+                      onFire={(options) => api?.flash?.(options)}
+                      onStop={() => api?.stopFlash?.()}
+                      onChange={(attention) => changeSettings({ attention }, "Attention")}
+                      onFavorites={(attentionFavorites) => changeSettings({ attentionFavorites }, "Favorites")}
+                    />
                   </CardAction>
                 </CardHeader>
                 <CardContent className="grid gap-4">
                   <div className="rounded-lg border bg-muted/25 p-3">
                     <div className="mb-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">
                       <span>
-                        {timerLive ? `${formatTime(sliderValue)} elapsed` : `Drag to set the time: ${formatTime(sliderValue)}`}
+                        {state.isStarting
+                          ? `Starting in ${startsIn}`
+                          : timerLive
+                            ? `${formatTime(sliderValue)} elapsed`
+                            : `Drag to set the time: ${formatTime(sliderValue)}`}
                       </span>
                       <span>
                         {timerLive ? `${formatTime(Math.max(0, state.totalMs - sliderValue))} left` : formatTime(sliderMax)}
@@ -1104,19 +1101,12 @@ export default function Page() {
                       min={0}
                       max={sliderMax}
                       step={timerLive ? 1000 : 30000}
-                      disabled={timerLive && !api?.seek}
+                      disabled={state.isStarting || (timerLive && !api?.seek)}
                       onValueChange={([value]) => moveSlider(value)}
                       onValueCommit={([value]) => releaseSlider(value)}
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Field label="Minutes">
-                      <Input inputMode="numeric" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
-                    </Field>
-                    <Field label="Seconds">
-                      <Input inputMode="numeric" value={seconds} onChange={(event) => setSeconds(event.target.value)} />
-                    </Field>
-                  </div>
+                  <DurationInput value={duration} onChange={setDuration} />
                   <Field label="Title">
                     <Input
                       value={title}
@@ -1160,12 +1150,9 @@ export default function Page() {
                         <Button
                           key={presetMinutes}
                           variant="secondary"
-                          onClick={() => {
-                            setMinutes(String(presetMinutes))
-                            setSeconds("0")
-                          }}
+                          onClick={() => setDuration(presetMinutes * 60)}
                         >
-                          {presetMinutes}m
+                          {describeDuration(presetMinutes * 60)}
                         </Button>
                       ))}
                     </div>
@@ -1175,9 +1162,9 @@ export default function Page() {
                           <div key={preset.id} className="flex items-center gap-2 rounded-lg border bg-background/40 p-2">
                             <button className="min-w-0 flex-1 text-left" onClick={() => applyPreset(preset)}>
                               <div className="truncate text-sm font-medium">{preset.title || "Preset"}</div>
-                              <div className="text-xs text-muted-foreground">{formatDuration(preset)}</div>
+                              <div className="text-xs text-muted-foreground">{describeDuration(itemSeconds(preset))}</div>
                             </button>
-                            <Button variant="ghost" size="icon" onClick={() => api?.deletePreset?.(preset.id)} title="Delete preset">
+                            <Button variant="ghost" size="icon" onClick={() => confirmSave("Preset list", api?.deletePreset?.(preset.id))} title="Delete preset">
                               <Trash />
                             </Button>
                           </div>
@@ -1202,12 +1189,12 @@ export default function Page() {
                         </div>
                       ) : (
                         playlist.map((item, index) => (
-                          <div key={`${item.title}-${index}`} className="rounded-lg border bg-background/40 p-3">
+                          <div key={item.id ?? index} className="rounded-lg border bg-background/40 p-3">
                             <div className="flex items-center justify-between gap-3">
                               <div className="min-w-0">
                                 <div className="truncate font-medium">{item.title || "Untitled"}</div>
                                 <div className="text-xs text-muted-foreground">
-                                  {item.minutes}m {item.seconds}s
+                                  {describeDuration(itemSeconds(item))}
                                 </div>
                               </div>
                               <Button
@@ -1230,100 +1217,33 @@ export default function Page() {
           </TabsContent>
 
           <TabsContent value="playlist">
-            <div className="grid gap-4">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Playlist Builder</CardTitle>
-                  <CardDescription>Build the show lineup, edit durations inline, and run items without leaving the tab.</CardDescription>
-                  <CardAction>
-                    <Button onClick={() => setPlaylistDialogOpen(true)}>
-                      <Plus />
-                      Add Timer
-                    </Button>
-                  </CardAction>
-                </CardHeader>
-                <CardContent className="grid gap-3">
-                  {playlist.length === 0 ? (
-                    <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-                      No playlist items yet. Add timers for each show segment.
-                    </div>
-                  ) : (
-                    <div className="grid gap-2">
-                      {playlist.map((item, index) => {
-                        const isActive = index === activePlaylistIndex
-                        return (
-                          <div
-                            key={`${item.title}-${index}`}
-                            className={`grid gap-3 rounded-lg border p-3 ${isActive ? "border-primary bg-primary/5" : "bg-background/40"}`}
-                          >
-                            <div className="grid gap-3 lg:grid-cols-[1fr_96px_96px_auto] lg:items-end">
-                              <Field label={`Item ${index + 1}`}>
-                                <Input
-                                  value={item.title}
-                                  onChange={(event) => updatePlaylistItem(index, { title: event.target.value })}
-                                />
-                              </Field>
-                              <Field label="Minutes">
-                                <Input
-                                  inputMode="numeric"
-                                  value={item.minutes}
-                                  onChange={(event) => updatePlaylistItem(index, { minutes: parseNumber(event.target.value) })}
-                                />
-                              </Field>
-                              <Field label="Seconds">
-                                <Input
-                                  inputMode="numeric"
-                                  value={item.seconds}
-                                  onChange={(event) => updatePlaylistItem(index, { seconds: parseNumber(event.target.value) })}
-                                />
-                              </Field>
-                              <div className="flex gap-2">
-                                <Button variant={isActive ? "default" : "outline"} onClick={() => runPlaylistItem(item, index)}>
-                                  <Play />
-                                  Run
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => removePlaylistItem(index)}
-                                  title="Remove item"
-                                >
-                                  <Trash />
-                                </Button>
-                              </div>
-                            </div>
-                            <Textarea
-                              className="min-h-20 resize-none"
-                              value={item.notes || ""}
-                              placeholder="Production cues for this item..."
-                              onChange={(event) => updatePlaylistItem(index, { notes: event.target.value })}
-                            />
-                            {isActive && (
-                              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                                <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                  <div className="grid grid-cols-3 gap-2">
-                    <Button variant="outline" disabled={!playlist.length} onClick={runPreviousPlaylistItem}>
-                      <CaretLeft />
-                      Prev
-                    </Button>
-                    <Button disabled={!playlist.length} onClick={runNextPlaylistItem}>
-                      <CaretRight />
-                      Next
-                    </Button>
-                    <Button variant="outline" disabled={!playlist.length} onClick={clearPlaylist}>
-                      <Eraser />
-                      Clear
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
+            <Playlist
+              items={playlist}
+              activeIndex={activePlaylistIndex}
+              isRunning={state.isRunning}
+              isPaused={state.isPaused}
+              isStarting={Boolean(state.isStarting)}
+              remainingMs={state.remainingMs}
+              totalMs={state.totalMs}
+              isOvertime={state.isOvertime}
+              overtimeMs={state.overtimeMs}
+              autoAdvance={config.settings.autoAdvance}
+              transitionSec={show.showTransition ? show.transitionSec : 0}
+              defaultYellowSec={Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000)}
+              defaultRedSec={Math.floor((config.settings.wrapUp.redMs || 30000) / 1000)}
+              onSave={savePlaylist}
+              onRun={runPlaylistItem}
+              onPauseResume={() => (state.isPaused ? api?.resume() : api?.pause())}
+              onRename={(name) => api?.setTitle(name)}
+            />
+            <div className="mt-4">
+              <ShowSettings
+                show={show}
+                autoAdvance={config.settings.autoAdvance}
+                isRunning={state.isRunning}
+                onChange={(patch) => changeSettings({ show: { ...show, ...patch } }, "Show settings")}
+                onPreview={() => api?.previewTransition?.()}
+              />
             </div>
           </TabsContent>
 
@@ -1446,17 +1366,20 @@ export default function Page() {
 
           <TabsContent value="appearance">
             <div className="grid gap-4 lg:grid-cols-3">
+              <BackgroundSettings
+                api={api ?? undefined}
+                value={{ ...defaultBackground, ...appearance.background }}
+                onChange={(patch) => updateAppearance({ background: { ...defaultBackground, ...appearanceRef.current.background, ...patch } })}
+              />
               <Card>
                 <CardHeader>
                   <CardTitle>Countdown</CardTitle>
                   <CardDescription>Primary timer typography and color.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3">
-                  <Field label="Timer size">
-                    <Input value={appearance.timerSize} onChange={(event) => updateAppearance({ timerSize: event.target.value })} />
-                  </Field>
+                  <TextSize label="Timer size" value={appearance.timerSize} onChange={(timerSize) => updateAppearance({ timerSize })} />
                   <Field label="Timer color">
-                    <Input type="color" value={appearance.timerColor} onChange={(event) => updateAppearance({ timerColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.timerColor)} onChange={(event) => updateAppearance({ timerColor: event.target.value })} />
                   </Field>
                   <Field label="Timer font">
                     <Select value={normalizeFontValue(appearance.timerFont)} onValueChange={(value) => updateAppearance({ timerFont: value })}>
@@ -1478,14 +1401,12 @@ export default function Page() {
               <Card>
                 <CardHeader>
                   <CardTitle>Title & Notes</CardTitle>
-                  <CardDescription>Stage text sizing now accepts plain numbers too.</CardDescription>
+                  <CardDescription>Size, color and font.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3">
-                  <Field label="Title size">
-                    <Input value={appearance.titleSize} onChange={(event) => updateAppearance({ titleSize: event.target.value })} />
-                  </Field>
+                  <TextSize label="Title size" value={appearance.titleSize} onChange={(titleSize) => updateAppearance({ titleSize })} />
                   <Field label="Title color">
-                    <Input type="color" value={appearance.titleColor} onChange={(event) => updateAppearance({ titleColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.titleColor)} onChange={(event) => updateAppearance({ titleColor: event.target.value })} />
                   </Field>
                   <Field label="Title font">
                     <Select value={normalizeFontValue(appearance.titleFont)} onValueChange={(value) => updateAppearance({ titleFont: value })}>
@@ -1502,11 +1423,9 @@ export default function Page() {
                     </Select>
                   </Field>
                   <Separator />
-                  <Field label="Notes size">
-                    <Input value={appearance.notesSize} onChange={(event) => updateAppearance({ notesSize: event.target.value })} />
-                  </Field>
+                  <TextSize label="Notes size" value={appearance.notesSize} onChange={(notesSize) => updateAppearance({ notesSize })} />
                   <Field label="Notes color">
-                    <Input type="color" value={appearance.notesColor} onChange={(event) => updateAppearance({ notesColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.notesColor)} onChange={(event) => updateAppearance({ notesColor: event.target.value })} />
                   </Field>
                   <Field label="Notes font">
                     <Select value={normalizeFontValue(appearance.notesFont)} onValueChange={(value) => updateAppearance({ notesFont: value })}>
@@ -1531,18 +1450,14 @@ export default function Page() {
                   <CardDescription>Independent clock size and progress styling.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3">
-                  <Field label="Clock size">
-                    <Input value={appearance.clockSize} onChange={(event) => updateAppearance({ clockSize: event.target.value })} />
-                  </Field>
+                  <TextSize label="Clock size" value={appearance.clockSize} onChange={(clockSize) => updateAppearance({ clockSize })} />
                   <Field label="Clock color">
-                    <Input type="color" value={appearance.clockColor} onChange={(event) => updateAppearance({ clockColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.clockColor)} onChange={(event) => updateAppearance({ clockColor: event.target.value })} />
                   </Field>
                   <Separator />
-                  <Field label="Bar height">
-                    <Input value={appearance.barHeight} onChange={(event) => updateAppearance({ barHeight: event.target.value })} />
-                  </Field>
+                  <TextSize label="Bar height" value={appearance.barHeight} onChange={(barHeight) => updateAppearance({ barHeight })} allowAuto={false} />
                   <Field label="Bar color">
-                    <Input type="color" value={appearance.barColor} onChange={(event) => updateAppearance({ barColor: event.target.value })} />
+                    <Input type="color" value={toHexColor(appearance.barColor)} onChange={(event) => updateAppearance({ barColor: event.target.value })} />
                   </Field>
                   <Separator />
                   <VisibilityRow
@@ -1568,63 +1483,34 @@ export default function Page() {
                       </SelectContent>
                     </Select>
                   </Field>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button className="mt-2" onClick={saveAppearance}>
-                      <FloppyDisk />
-                      Apply
-                    </Button>
-                    <Button className="mt-2" variant="outline" onClick={resetAppearance}>
-                      <ArrowClockwise />
-                      Reset
-                    </Button>
-                  </div>
+                  <Button className="mt-2" variant="outline" onClick={resetAppearance}>
+                    <ArrowClockwise />
+                    Reset
+                  </Button>
                 </CardContent>
               </Card>
             </div>
           </TabsContent>
 
-          <TabsContent value="output">
-            <div className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
+          <TabsContent value="connect">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <ConnectLinks
+                baseUrl={linkBase}
+                isPublic={Boolean(config.tunnelUrl)}
+                network={network}
+                pin={config.settings.securityPin}
+                preferred={config.settings.networkAddress || ""}
+                onPrefer={(networkAddress) => changeSettings({ networkAddress }, "Network")}
+                onCopy={copyText}
+                onOpen={(url) => (api?.openExternal ? api.openExternal(url) : window.open(url, "_blank", "noopener"))}
+              />
+
               <Card>
                 <CardHeader>
-                  <CardTitle>Links & Security</CardTitle>
-                  <CardDescription>Share local or tunnel access and manage remote unlock behavior.</CardDescription>
+                  <CardTitle>Access</CardTitle>
+                  <CardDescription>Who can get in from another device.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-4">
-                  <Field label="Controller URL">
-                    <div className="flex gap-2">
-                      <Input readOnly value={localControllerUrl} />
-                      <Button variant="outline" size="icon" onClick={() => copyText(localControllerUrl, "Controller URL")}>
-                        <Copy />
-                      </Button>
-                    </div>
-                  </Field>
-                  <Field label="Projector URL">
-                    <div className="flex gap-2">
-                      <Input readOnly value={localProjectorUrl} />
-                      <Button variant="outline" size="icon" onClick={() => copyText(localProjectorUrl, "Projector URL")}>
-                        <Copy />
-                      </Button>
-                    </div>
-                  </Field>
-                  <div className="grid gap-3 rounded-lg border bg-muted/25 p-3 sm:grid-cols-[auto_1fr] sm:items-center">
-                    <div className="flex size-40 items-center justify-center rounded-md bg-white p-2">
-                      {qrDataUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={qrDataUrl} alt="Projector QR code" className="size-full" />
-                      ) : (
-                        <div className="text-xs text-muted-foreground">QR</div>
-                      )}
-                    </div>
-                    <div className="grid gap-2">
-                      <div className="text-sm font-medium">Projector QR</div>
-                      <div className="break-all text-xs text-muted-foreground">{qrTargetUrl}</div>
-                      <Button variant="secondary" onClick={() => copyText(qrTargetUrl, "QR URL")}>
-                        <Copy />
-                        Copy QR URL
-                      </Button>
-                    </div>
-                  </div>
                   <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
                     <div className="flex items-center justify-between">
                       <div>
@@ -1633,7 +1519,11 @@ export default function Page() {
                           {config.settings.securityPin || "----"}
                         </div>
                       </div>
-                      <Button variant="outline" onClick={() => window.confirm("Generate a new PIN and disconnect remote devices?") && api?.refreshPin?.()}>
+                      <Button variant="outline" onClick={async () => {
+                        if (!window.confirm("Generate a new PIN and disconnect remote devices?")) return
+                        const pin = await api?.refreshPin?.()
+                        if (typeof pin === "string") notify("success", `New PIN: ${pin}`, "pin")
+                      }}>
                         <ArrowClockwise />
                         Refresh
                       </Button>
@@ -1642,20 +1532,41 @@ export default function Page() {
                       label="Require PIN for controllers"
                       icon={<DeviceMobile className="size-4" />}
                       checked={config.settings.requirePinController !== false}
-                      onCheckedChange={(checked) => {
-                        updateSettings({ requirePinController: checked })
-                        api?.saveSettings({ requirePinController: checked })
-                      }}
+                      onCheckedChange={(checked) => changeSettings({ requirePinController: checked }, "PIN setting")}
                     />
                     <VisibilityRow
                       label="Require PIN for projectors"
                       icon={<Broadcast className="size-4" />}
                       checked={config.settings.requirePinProjector !== false}
-                      onCheckedChange={(checked) => {
-                        updateSettings({ requirePinProjector: checked })
-                        api?.saveSettings({ requirePinProjector: checked })
-                      }}
+                      onCheckedChange={(checked) => changeSettings({ requirePinProjector: checked }, "PIN setting")}
                     />
+                    <Field label="Stay signed in after entering the PIN">
+                      <Select
+                        value={String(config.settings.loginHours ?? 24)}
+                        onValueChange={(value) => changeSettings({ loginHours: Number(value) }, "Login time")}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="1">1 hour</SelectItem>
+                          <SelectItem value="8">8 hours</SelectItem>
+                          <SelectItem value="24">1 day</SelectItem>
+                          <SelectItem value="168">7 days</SelectItem>
+                          <SelectItem value="720">30 days</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Button
+                      variant="outline"
+                      onClick={async () => {
+                        if (!window.confirm("Sign out every remote device?")) return
+                        await api?.signOutAll?.()
+                        notify("success", "All devices signed out", "signout")
+                      }}
+                    >
+                      Sign out all devices
+                    </Button>
                   </div>
                   <div className="grid gap-2 rounded-lg border bg-muted/25 p-3">
                     <div className="flex items-center justify-between gap-3">
@@ -1668,7 +1579,9 @@ export default function Page() {
                           variant="outline"
                           onClick={async () => {
                             const url = await api?.startTunnel?.()
-                            if (url) setConfig((current) => ({ ...current, tunnelUrl: url }))
+                            if (!url) return notify("error", "The public tunnel did not start.", "tunnel")
+                            setConfig((current) => ({ ...current, tunnelUrl: url }))
+                            notify("success", "Public tunnel is on", "tunnel")
                           }}
                         >
                           <GlobeHemisphereWest />
@@ -1680,6 +1593,7 @@ export default function Page() {
                           onClick={async () => {
                             await api?.stopTunnel?.()
                             setConfig((current) => ({ ...current, tunnelUrl: null }))
+                            notify("success", "Public tunnel is off", "tunnel")
                           }}
                         >
                           Stop
@@ -1693,141 +1607,13 @@ export default function Page() {
                       </Button>
                     )}
                   </div>
-                  {copyStatus && <div className="text-sm text-muted-foreground">{copyStatus}</div>}
                 </CardContent>
               </Card>
 
               <Card>
                 <CardHeader>
-                  <CardTitle>Remote Devices</CardTitle>
-                  <CardDescription>Monitor connected phones, tablets, browsers, and projector clients.</CardDescription>
-                  <CardAction>
-                    <Badge variant="secondary">{devices.length} Active</Badge>
-                  </CardAction>
-                </CardHeader>
-                <CardContent>
-                  <ScrollArea className="h-[420px] pr-3">
-                    <div className="grid gap-2">
-                      {devices.length === 0 ? (
-                        <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-                          No remote devices connected.
-                        </div>
-                      ) : (
-                        devices.map((device) => {
-                          const isBlocked = config.settings.blockedDevices?.includes(device.deviceId)
-                          return (
-                            <div key={`${device.id}-${device.deviceId}`} className="flex items-center gap-3 rounded-lg border bg-background/40 p-3">
-                              <DeviceMobile className="size-5 text-muted-foreground" />
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-sm font-medium">
-                                  {deviceName(device.userAgent)} {isBlocked ? "(Blocked)" : ""}
-                                </div>
-                                <div className="truncate text-xs text-muted-foreground">
-                                  {(device.ip || "").replace("::ffff:", "")} · {device.deviceId}
-                                </div>
-                              </div>
-                              {isBlocked ? (
-                                <Button size="sm" variant="outline" onClick={() => api?.unblockDevice?.(device.deviceId)}>
-                                  Unblock
-                                </Button>
-                              ) : (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => window.confirm("Block this remote device?") && api?.blockDevice?.(device.id, device.deviceId)}
-                                >
-                                  <Prohibit />
-                                  Block
-                                </Button>
-                              )}
-                            </div>
-                          )
-                        })
-                      )}
-                    </div>
-                  </ScrollArea>
-                </CardContent>
-              </Card>
-            </div>
-          </TabsContent>
-
-          <TabsContent value="settings">
-            <div className="grid gap-4 lg:grid-cols-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Production Settings</CardTitle>
-                  <CardDescription>Operational preferences shared with connected clients.</CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-4">
-                <VisibilityRow
-                  label="Auto-advance"
-                  icon={<ArrowsClockwise className="size-4" />}
-                  checked={config.settings.autoAdvance}
-                  onCheckedChange={(checked) => updateSettings({ autoAdvance: checked })}
-                />
-                <VisibilityRow
-                  label="TTS announcements"
-                  icon={<BellRinging className="size-4" />}
-                  checked={config.settings.ttsEnabled}
-                  onCheckedChange={(checked) => {
-                    updateSettings({ ttsEnabled: checked })
-                    api?.saveSettings({ ttsEnabled: checked })
-                  }}
-                />
-                <VisibilityRow
-                  label="Read playlist titles"
-                  icon={<Broadcast className="size-4" />}
-                  checked={config.settings.readPlaylistTitle}
-                  onCheckedChange={(checked) => {
-                    updateSettings({ readPlaylistTitle: checked })
-                    api?.saveSettings({ readPlaylistTitle: checked })
-                  }}
-                />
-                <Field label="Alarm sound">
-                  <Select value={config.settings.alarmSound} onValueChange={(value) => updateSettings({ alarmSound: value })}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="pulse">Pulse</SelectItem>
-                      <SelectItem value="chime">Chime</SelectItem>
-                      <SelectItem value="gong">Gong</SelectItem>
-                      <SelectItem value="none">None</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Field label="Milestones">
-                  <Input value={milestonesDraft} onChange={(event) => setMilestonesDraft(event.target.value)} placeholder="10m, 5m, 2m, 60s, 30s" />
-                </Field>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button
-                    variant={muted ? "outline" : "secondary"}
-                    onClick={() => setMuted((current) => !current)}
-                  >
-                    {muted ? <SpeakerSlash /> : <SpeakerHigh />}
-                    {muted ? "Muted" : "Audio On"}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      if (!muted) playAlarm(config.settings.alarmSound)
-                    }}
-                  >
-                    <BellRinging />
-                    Test
-                  </Button>
-                </div>
-                  <Button onClick={saveSettings}>
-                    <FloppyDisk />
-                    Save Settings
-                  </Button>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>Stage Display</CardTitle>
-                  <CardDescription>Projector window controls and shared visibility.</CardDescription>
+                  <CardTitle>Projector and NDI</CardTitle>
+                  <CardDescription>The projector window on this computer.</CardDescription>
                   <CardAction>
                     <Badge variant={projectorStatus.active ? "default" : "secondary"}>
                       {projectorStatus.active ? "Online" : "Offline"}
@@ -1879,10 +1665,7 @@ export default function Page() {
                     label="NDI® output"
                     icon={<Broadcast className="size-4" />}
                     checked={Boolean(config.settings.ndiEnabled)}
-                    onCheckedChange={(checked) => {
-                      updateSettings({ ndiEnabled: checked })
-                      api?.saveSettings({ ndiEnabled: checked })
-                    }}
+                    onCheckedChange={(checked) => changeSettings({ ndiEnabled: checked }, "NDI output")}
                   />
                   <p className="text-xs text-muted-foreground">
                     {ndiStatus?.error
@@ -1895,7 +1678,125 @@ export default function Page() {
                       ndi.video
                     </a>
                   </p>
-                  <Separator />
+                </CardContent>
+              </Card>
+
+              <Card className="lg:col-span-2">
+                <CardHeader>
+                  <CardTitle>Remote Devices</CardTitle>
+                  <CardDescription>Monitor connected phones, tablets, browsers, and projector clients.</CardDescription>
+                  <CardAction>
+                    <Badge variant="secondary">{devices.length} Active</Badge>
+                  </CardAction>
+                </CardHeader>
+                <CardContent>
+                  <ScrollArea className="h-72 pr-3">
+                    <div className="grid gap-2">
+                      {devices.length === 0 ? (
+                        <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                          No remote devices connected.
+                        </div>
+                      ) : (
+                        devices.map((device) => {
+                          const isBlocked = config.settings.blockedDevices?.includes(device.deviceId)
+                          return (
+                            <div key={`${device.id}-${device.deviceId}`} className="flex items-center gap-3 rounded-lg border bg-background/40 p-3">
+                              <DeviceMobile className="size-5 text-muted-foreground" />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-sm font-medium">
+                                  {deviceName(device.userAgent)} {isBlocked ? "(Blocked)" : ""}
+                                </div>
+                                <div className="truncate text-xs text-muted-foreground">
+                                  {(device.ip || "").replace("::ffff:", "")} · {device.deviceId}
+                                </div>
+                              </div>
+                              {isBlocked ? (
+                                <Button size="sm" variant="outline" onClick={() => confirmSave("Device access", api?.unblockDevice?.(device.deviceId))}>
+                                  Unblock
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    window.confirm("Block this remote device?") &&
+                                    confirmSave("Device access", api?.blockDevice?.(device.id, device.deviceId))
+                                  }
+                                >
+                                  <Prohibit />
+                                  Block
+                                </Button>
+                              )}
+                            </div>
+                          )
+                        })
+                      )}
+                    </div>
+                  </ScrollArea>
+                </CardContent>
+              </Card>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="settings">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Production Settings</CardTitle>
+                  <CardDescription>Operational preferences shared with connected clients.</CardDescription>
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                <VisibilityRow
+                  label="Auto-advance playlist"
+                  icon={<ArrowsClockwise className="size-4" />}
+                  checked={config.settings.autoAdvance}
+                  onCheckedChange={(checked) => changeSettings({ autoAdvance: checked })}
+                />
+                <VisibilityRow
+                  label="TTS announcements"
+                  icon={<BellRinging className="size-4" />}
+                  checked={config.settings.ttsEnabled}
+                  onCheckedChange={(checked) => changeSettings({ ttsEnabled: checked })}
+                />
+                <VisibilityRow
+                  label="Read playlist titles"
+                  icon={<Broadcast className="size-4" />}
+                  checked={config.settings.readPlaylistTitle}
+                  onCheckedChange={(checked) => changeSettings({ readPlaylistTitle: checked })}
+                />
+                <Field label="Start delay for quick timers">
+                  <DelayPicker
+                    value={config.settings.startDelaySec ?? 0}
+                    onChange={(startDelaySec) => changeSettings({ startDelaySec })}
+                  />
+                </Field>
+                <AlarmSettings
+                  api={api ?? undefined}
+                  sound={config.settings.alarmSound}
+                  alarm={{ ...defaultAlarm, ...config.settings.alarm }}
+                  onSound={(alarmSound) => changeSettings({ alarmSound }, "Alarm")}
+                  onChange={(patch) => changeSettings({ alarm: { ...defaultAlarm, ...config.settings.alarm, ...patch } }, "Alarm")}
+                />
+                <Field label="Milestones">
+                  <CommitInput
+                    value={(config.settings.milestones || []).map(formatMilestone).join(", ")}
+                    onCommit={(text) => changeSettings({ milestones: parseMilestones(text) })}
+                    placeholder="1h, 10m, 5m, 60s, 30s"
+                  />
+                </Field>
+                <Button variant={muted ? "outline" : "secondary"} onClick={() => setMuted((current) => !current)}>
+                  {muted ? <SpeakerSlash /> : <SpeakerHigh />}
+                  {muted ? "This device is muted" : "Sound on this device"}
+                </Button>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>What is on screen</CardTitle>
+                  <CardDescription>What the projector shows, and its warnings.</CardDescription>
+                </CardHeader>
+                <CardContent className="grid gap-4">
                   <div className="grid gap-2">
                     <VisibilityRow
                       label="Timer"
@@ -1931,23 +1832,23 @@ export default function Page() {
                   <Separator />
                   <div className="grid gap-3 md:grid-cols-2">
                     <Field label="Yellow warning seconds">
-                      <Input
+                      <CommitInput
                         inputMode="numeric"
-                        value={Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000)}
-                        onChange={(event) =>
-                          updateSettings({
-                            wrapUp: { ...config.settings.wrapUp, yellowMs: Math.max(0, parseNumber(event.target.value)) * 1000 },
+                        value={String(Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000))}
+                        onCommit={(text) =>
+                          changeSettings({
+                            wrapUp: { ...config.settings.wrapUp, yellowMs: Math.max(0, parseNumber(text)) * 1000 },
                           })
                         }
                       />
                     </Field>
                     <Field label="Red warning seconds">
-                      <Input
+                      <CommitInput
                         inputMode="numeric"
-                        value={Math.floor((config.settings.wrapUp.redMs || 30000) / 1000)}
-                        onChange={(event) =>
-                          updateSettings({
-                            wrapUp: { ...config.settings.wrapUp, redMs: Math.max(0, parseNumber(event.target.value)) * 1000 },
+                        value={String(Math.floor((config.settings.wrapUp.redMs || 30000) / 1000))}
+                        onCommit={(text) =>
+                          changeSettings({
+                            wrapUp: { ...config.settings.wrapUp, redMs: Math.max(0, parseNumber(text)) * 1000 },
                           })
                         }
                       />
@@ -1958,20 +1859,20 @@ export default function Page() {
                       label="Flash on red"
                       icon={<Lightning className="size-4" />}
                       checked={config.settings.wrapUp.flashOnRed}
-                      onCheckedChange={(checked) => updateSettings({ wrapUp: { ...config.settings.wrapUp, flashOnRed: checked } })}
+                      onCheckedChange={(checked) => changeSettings({ wrapUp: { ...config.settings.wrapUp, flashOnRed: checked } })}
                     />
                     <VisibilityRow
                       label="Flash in overtime"
                       icon={<Lightning className="size-4" />}
                       checked={config.settings.wrapUp.flashOnOvertime}
-                      onCheckedChange={(checked) => updateSettings({ wrapUp: { ...config.settings.wrapUp, flashOnOvertime: checked } })}
+                      onCheckedChange={(checked) => changeSettings({ wrapUp: { ...config.settings.wrapUp, flashOnOvertime: checked } })}
                     />
                     <VisibilityRow
                       label="Sound warnings"
                       icon={<BellRinging className="size-4" />}
                       checked={config.settings.wrapUp.soundOnYellow || config.settings.wrapUp.soundOnRed}
                       onCheckedChange={(checked) =>
-                        updateSettings({
+                        changeSettings({
                           wrapUp: { ...config.settings.wrapUp, soundOnYellow: checked, soundOnRed: checked },
                         })
                       }
@@ -1979,60 +1880,57 @@ export default function Page() {
                   </div>
                 </CardContent>
               </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle>Notifications</CardTitle>
+                  <CardDescription>Where confirmations and errors appear on this device.</CardDescription>
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                  <Field label="Position">
+                    <Select
+                      value={notificationPrefs.position}
+                      onValueChange={(value) => {
+                        setToastPrefs({ position: value as ToastPosition })
+                        notify("success", "Notifications appear here", "prefs")
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="top-left">Top left</SelectItem>
+                        <SelectItem value="top">Top center</SelectItem>
+                        <SelectItem value="top-right">Top right</SelectItem>
+                        <SelectItem value="bottom-left">Bottom left</SelectItem>
+                        <SelectItem value="bottom">Bottom center</SelectItem>
+                        <SelectItem value="bottom-right">Bottom right</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <Field label="Size">
+                    <Select
+                      value={notificationPrefs.size}
+                      onValueChange={(value) => {
+                        setToastPrefs({ size: value as ToastSize })
+                        notify("success", "This is the new size", "prefs")
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="normal">Normal</SelectItem>
+                        <SelectItem value="large">Large</SelectItem>
+                        <SelectItem value="extra-large">Extra large</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                </CardContent>
+              </Card>
               <UpdateCard />
             </div>
           </TabsContent>
         </Tabs>
-        <Dialog open={playlistDialogOpen} onOpenChange={setPlaylistDialogOpen}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Add Playlist Timer</DialogTitle>
-              <DialogDescription>Create a runnable show segment with optional production notes.</DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-4">
-              <Field label="Title">
-                <Input
-                  value={playlistDraft.title}
-                  onChange={(event) => setPlaylistDraft((current) => ({ ...current, title: event.target.value }))}
-                  placeholder="Keynote presentation"
-                />
-              </Field>
-              <Field label="Notes">
-                <Textarea
-                  className="min-h-24 resize-none"
-                  value={playlistDraft.notes || ""}
-                  onChange={(event) => setPlaylistDraft((current) => ({ ...current, notes: event.target.value }))}
-                  placeholder="Production cues for this segment..."
-                />
-              </Field>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Minutes">
-                  <Input
-                    inputMode="numeric"
-                    value={playlistDraft.minutes}
-                    onChange={(event) => setPlaylistDraft((current) => ({ ...current, minutes: parseNumber(event.target.value) }))}
-                  />
-                </Field>
-                <Field label="Seconds">
-                  <Input
-                    inputMode="numeric"
-                    value={playlistDraft.seconds}
-                    onChange={(event) => setPlaylistDraft((current) => ({ ...current, seconds: parseNumber(event.target.value) }))}
-                  />
-                </Field>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setPlaylistDialogOpen(false)}>
-                Cancel
-              </Button>
-              <Button onClick={addPlaylistItem}>
-                <FloppyDisk />
-                Save to Playlist
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
         <Dialog open={authRequired} onOpenChange={(open) => setAuthRequired(open)}>
           <DialogContent>
             <DialogHeader>
@@ -2061,6 +1959,7 @@ export default function Page() {
           </DialogContent>
         </Dialog>
       </div>
+      <Toaster />
     </main>
   )
 }

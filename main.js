@@ -4,12 +4,16 @@ const path = require('path');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const networkAddress = require('network-address');
+const os = require('os');
+const { listAddresses, pickAddress } = require('./network');
+const { createLoginSessions } = require('./login-sessions');
 const { spawn } = require('child_process');
 const { createNdiOutput } = require('./ndi');
 const { setupUpdates } = require('./updater');
 const { createTimerEngine } = require('./timer-engine');
-const { loadConfigFile, saveConfigFile } = require('./config-store');
+const { createMediaStore } = require('./media-store');
+const { normalizeAttention, DEFAULT_ATTENTION } = require('./attention');
+const { loadConfigFile, saveConfigFile, ensureItemIds } = require('./config-store');
 // tunnelmole is an ES module, we will dynamic import it in the handler
 
 const APP_NAME = 'Down to Earth';
@@ -48,14 +52,13 @@ let customNotes = "";
 let activeTunnelProcess = null;
 const remoteDevices = new Map();
 
-function getLocalIpAddress() {
-  try {
-    return networkAddress() || '127.0.0.1';
-  } catch (err) {
-    console.warn('Unable to detect local network address, falling back to localhost:', err.message);
-    return '127.0.0.1';
-  }
-}
+const mediaDir = path.join(app.getPath('userData'), 'media');
+const media = createMediaStore(mediaDir);
+const mediaActions = {
+  'timer:mediaToken': () => ({ ok: true, token: media.issueToken() }),
+  'timer:listMedia': () => ({ ok: true, files: media.list() }),
+  'timer:deleteMedia': (name) => media.remove(name),
+};
 
 /* ---------------- CONFIG STORAGE ---------------- */
 const configPath = path.join(app.getPath('userData'), 'countdown-config.json');
@@ -63,26 +66,47 @@ let config = {
   customPresets: [],
   settings: {
     autoAdvance: false,
+    startDelaySec: 0,            // Countdown before a timer starts; 0 = none
+    show: {
+      transitionSec: 10,          // Time between playlist items when auto-advancing
+      timeUpMessage: "Time's up",
+      showTransition: true,       // Screen between items when auto-advancing
+      endMessage: "Thank you",
+      theme: "cinematic"          // "cinematic", "bold", "minimal"
+    },
+    attention: DEFAULT_ATTENTION,
+    attentionFavorites: [],
     ndiEnabled: false,
     ttsEnabled: true,
     alarmSound: 'pulse',
+    alarm: { volume: 80, repeat: 1, output: 'controller' },  // output: controller, projector, both
     playlists: [],               // The scheduled rundown lineup
     milestones: [600, 300, 120, 60, 30], // Defaults: 10m, 5m, 2m, 1m, 30s
     readPlaylistTitle: true,
     appearance: {
-      timerSize: "24vw",
+      timerSize: 50,
       timerColor: "#ffffff",
       timerFont: "Outfit",
-      titleSize: "6vh",
+      titleSize: 50,
       titleColor: "rgba(255, 255, 255, 0.8)",
       titleFont: "Outfit",
-      notesSize: "4.5vh",
+      notesSize: 50,
       notesColor: "#ffffff",
       notesFont: "Outfit",
-      clockSize: "17vh",
+      clockSize: 50,
       clockColor: "rgba(255, 255, 255, 0.83)",
       barColor: "#3b82f6",
-      barHeight: "12px"
+      barHeight: 50,
+      background: {
+        type: "color",            // "color", "gradient", "image", "video", "animation"
+        color: "#000000",
+        color2: "#1e3a8a",
+        angle: 160,
+        file: "",
+        animation: "aurora",
+        dim: 0,
+        blur: 0
+      }
     },
     visibility: {
       showTimer: true,
@@ -107,10 +131,13 @@ let config = {
     requirePinController: true,  // Whether remote controllers need PIN auth
     requirePinProjector: true,   // Whether remote projectors need PIN auth
     blockedDevices: [],
+    loginHours: 24,              // How long a device stays signed in after the PIN
+    networkAddress: "",          // Preferred address; empty picks automatically
     messages: [],                // Library of pre-written stage messages
     activeMessageId: null        // ID of the currently active message (if any)
   },
-  localUrl: "http://" + getLocalIpAddress() + ":8321"
+  localUrl: "",                                  // For other devices; empty when offline
+  hostUrl: "http://127.0.0.1:8321"               // For windows on this computer
 };
 
 function loadConfig() {
@@ -124,8 +151,10 @@ function loadConfig() {
 function saveConfig() {
   try {
     saveConfigFile(configPath, config);
+    return { ok: true };
   } catch (err) {
     console.error('Error saving config:', err);
+    return { ok: false, error: `Could not write the settings file: ${err.message}` };
   }
 }
 
@@ -136,11 +165,13 @@ function setProjectorNotes(notes) {
 
 function applySettingsUpdate(settings = {}) {
   const previousActiveMessageId = config.settings.activeMessageId || null;
-  const previousPlaylist = config.settings.playlists || [];
   config.settings = { ...config.settings, ...settings };
 
-  const itemMoved = Array.isArray(settings.playlists)
-    && timer.playlistChanged(previousPlaylist, settings.playlists);
+  let itemMoved = false;
+  if (Array.isArray(settings.playlists)) {
+    config.settings.playlists = ensureItemIds(settings.playlists);
+    itemMoved = timer.playlistChanged(config.settings.playlists);
+  }
 
   if (
     Object.prototype.hasOwnProperty.call(settings, 'messages') ||
@@ -160,7 +191,8 @@ function applySettingsUpdate(settings = {}) {
     }
   }
 
-  saveConfig();
+  const result = saveConfig();
+  if (Object.prototype.hasOwnProperty.call(settings, 'networkAddress')) refreshNetwork();
   broadcast('timer:configUpdate', config);
   // A paused timer sends no ticks, so push the new position now.
   if (itemMoved) broadcast('timer:update', getTimerState());
@@ -168,6 +200,46 @@ function applySettingsUpdate(settings = {}) {
   if (Object.prototype.hasOwnProperty.call(settings, 'ndiEnabled')) {
     ndiOutput.setEnabled(config.settings.ndiEnabled);
   }
+
+  return result;
+}
+
+function savePreset(preset) {
+  config.customPresets.push(preset);
+  const result = saveConfig();
+  broadcast('timer:configUpdate', config);
+  return result;
+}
+
+function deletePreset(id) {
+  config.customPresets = config.customPresets.filter(p => p.id !== id);
+  const result = saveConfig();
+  broadcast('timer:configUpdate', config);
+  return result;
+}
+
+function blockDevice(socketId, deviceId) {
+  if (deviceId && !config.settings.blockedDevices.includes(deviceId)) {
+    config.settings.blockedDevices.push(deviceId);
+  }
+  const result = saveConfig();
+  logins.revokeDevice(deviceId);
+  const target = io.sockets.sockets.get(socketId);
+  if (target) {
+    target.emit('auth:error', 'Access revoked by production director');
+    target.disconnect(true);
+  }
+  broadcast('timer:configUpdate', config);
+  broadcastDevices();
+  return result;
+}
+
+function unblockDevice(deviceId) {
+  config.settings.blockedDevices = config.settings.blockedDevices.filter(id => id !== deviceId);
+  const result = saveConfig();
+  broadcast('timer:configUpdate', config);
+  broadcastDevices();
+  return result;
 }
 
 // Initial Load
@@ -218,16 +290,40 @@ function getPinLockoutMs(ip) {
 
 /* ---------------- SERVER SETUP ---------------- */
 const preferredPort = 8321;
-const localIp = getLocalIpAddress();
-let activePort = preferredPort;
-let serverUrl = `http://${localIp}:${activePort}`;
+// Null while there is no network.
+let serverUrl = null;
 let serverStarted = false;
+let network = { addresses: [], address: null, reachable: false, checkedAt: null };
+const NETWORK_CHECK_MS = 5000;
 
-function updateServerUrl(port) {
-  activePort = port;
-  serverUrl = `http://${localIp}:${activePort}`;
-  config.localUrl = serverUrl;
+// Addresses change when Wi-Fi does, so links and QR codes follow.
+function refreshNetwork() {
+  const addresses = listAddresses(os.networkInterfaces());
+  const address = pickAddress(addresses, config.settings.networkAddress);
+  const url = address ? `http://${address}:${activePort}` : null;
+  const changed = url !== serverUrl;
+  serverUrl = url;
+  config.localUrl = url || '';
+  config.hostUrl = `http://127.0.0.1:${activePort}`;
+  if (changed) broadcast('timer:configUpdate', config);
+
+  const report = (reachable) => {
+    network = { addresses, address, reachable, checkedAt: Date.now() };
+    broadcast('timer:network', network);
+  };
+  if (!url || !serverStarted) return report(false);
+  // Confirms the server answers there; it cannot see a firewall in between.
+  http.get(`${url}/health`, { timeout: 2000 }, (response) => {
+    response.resume();
+    report(response.statusCode === 200);
+  }).on('timeout', function () {
+    this.destroy();
+  }).on('error', () => report(false));
 }
+
+const logins = createLoginSessions(path.join(app.getPath('userData'), 'logins.json'), {
+  getHours: () => config.settings.loginHours,
+});
 
 const expressApp = express();
 const server = http.createServer(expressApp);
@@ -239,6 +335,14 @@ server.on('error', (err) => {
 });
 const controllerOutPath = path.join(__dirname, 'controller', 'controller', 'out');
 const hasControllerBuild = fs.existsSync(path.join(controllerOutPath, 'index.html'));
+
+expressApp.get('/health', (request, response) => response.send('ok'));
+
+// Uploaded backgrounds and sounds
+expressApp.post('/media', media.upload);
+expressApp.use('/media', express.static(mediaDir, {
+  setHeaders: (response) => response.setHeader('X-Content-Type-Options', 'nosniff'),
+}));
 
 // Serve project files for remote web clients
 if (hasControllerBuild) {
@@ -342,7 +446,7 @@ io.on('connection', (socket) => {
       socket.emit('timer:controlResult', { action, success });
     });
 
-  socket.on('register', ({ pin, deviceId, userAgent, clientType }) => {
+  socket.on('register', ({ pin, token, deviceId, userAgent, clientType }) => {
     // 1. Mandatory Identity Update (Even for blocked devices)
     const dev = remoteDevices.get(socket.id);
     if (dev) {
@@ -365,27 +469,32 @@ io.on('connection', (socket) => {
       : config.settings.requirePinProjector;
 
     const ip = socket.handshake.address;
-    const lockoutMs = pinRequired ? getPinLockoutMs(ip) : 0;
-    const isSuccess = !lockoutMs && (!pinRequired || pin === config.settings.securityPin);
+    // A device that already entered the PIN shows its token instead.
+    const remembered = Boolean(token) && logins.verify(token, deviceId, role);
+    const lockoutMs = pinRequired && !remembered ? getPinLockoutMs(ip) : 0;
+    const isSuccess = !pinRequired || remembered || (!lockoutMs && pin === config.settings.securityPin);
     if (pinRequired && !lockoutMs && !isSuccess && pin) {
       pinFailures.push({ ip, at: Date.now() });
     }
 
     if (isSuccess) {
       socket.data.role = role;
-      socket.emit('registered', { success: true });
+      const issued = pinRequired && !remembered ? logins.issue(deviceId, role) : undefined;
+      socket.emit('registered', { success: true, token: issued });
       if (role === 'controller') {
         socket.join(CONTROLLER_ROOM);
         // State fetched before login had no PIN, so send the full config now.
         socket.emit('timer:configUpdate', config);
+        socket.emit('timer:network', network);
       } else {
         socket.leave(CONTROLLER_ROOM);
       }
     } else {
       const minutes = Math.ceil(lockoutMs / 60000);
+      // An old login is not a wrong PIN, so it just asks again.
       const error = lockoutMs
         ? `Too many wrong PIN attempts. Try again in ${minutes} min.`
-        : 'Invalid PIN';
+        : pin ? 'Invalid PIN' : '';
       socket.emit('registered', { success: false, error });
     }
 
@@ -469,19 +578,24 @@ io.on('connection', (socket) => {
     socket.emit('timer:state', state);
   });
 
-  socket.on('timer:savePreset', (preset) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    config.customPresets.push(preset);
-    saveConfig();
-    broadcast('timer:configUpdate', config);
-  });
+  // Runs a change for an unlocked controller and tells it how that went.
+  const onChange = (event, run) => {
+    socket.on(event, (payload, reply) => {
+      const respond = typeof reply === 'function' ? reply : () => {};
+      if (!isController()) {
+        respond({ ok: false, error: 'Authentication required' });
+        return socket.emit('auth:error', 'Authentication required');
+      }
+      respond(run(payload));
+    });
+  };
 
-  socket.on('timer:deletePreset', (id) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    config.customPresets = config.customPresets.filter(p => p.id !== id);
-    saveConfig();
-    broadcast('timer:configUpdate', config);
-  });
+  Object.entries(mediaActions).forEach(([event, run]) => onChange(event, run));
+  onChange('timer:savePreset', savePreset);
+  onChange('timer:deletePreset', deletePreset);
+  onChange('timer:saveSettings', applySettingsUpdate);
+  onChange('timer:blockDevice', ({ socketId, deviceId }) => blockDevice(socketId, deviceId));
+  onChange('timer:unblockDevice', unblockDevice);
 
   socket.on('timer:refreshPin', (callback) => {
     if (!isController()) return socket.emit('auth:error', 'Authentication required');
@@ -499,14 +613,19 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('timer:flash', () => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    broadcast('timer:flash');
-  });
-
-  socket.on('timer:saveSettings', (settings) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    applySettingsUpdate(settings);
+  const controls = {
+    'timer:signOutAll': () => signOutRemotes('Signed out. Enter the PIN again.'),
+    'timer:flash': getAttention,
+    'timer:stopFlash': stopAttention,
+    'timer:skipTransition': () => timer.skipTransition(),
+    'timer:toggleHold': () => timer.toggleHold(),
+    'timer:previewTransition': () => broadcast('timer:previewTransition'),
+  };
+  Object.entries(controls).forEach(([event, run]) => {
+    socket.on(event, (payload) => {
+      if (!isController()) return socket.emit('auth:error', 'Authentication required');
+      run(payload);
+    });
   });
 
   socket.on('timer:setNotes', (notes) => {
@@ -519,31 +638,6 @@ io.on('connection', (socket) => {
     // make them discard the saved PIN, so ignore it; login broadcasts the list.
     if (!isController()) return;
     socket.emit('timer:devicesUpdate', Array.from(remoteDevices.values()));
-  });
-
-  socket.on('timer:blockDevice', ({ socketId, deviceId }) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    if (deviceId && !config.settings.blockedDevices.includes(deviceId)) {
-      config.settings.blockedDevices.push(deviceId);
-      saveConfig();
-    }
-    const targetSocket = io.sockets.sockets.get(socketId);
-    if (targetSocket) {
-      targetSocket.emit('auth:error', 'Access revoked by production director');
-      targetSocket.disconnect(true);
-    }
-    broadcast('timer:configUpdate', config);
-    broadcastDevices();
-  });
-
-  socket.on('timer:unblockDevice', (deviceId) => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    if (deviceId) {
-      config.settings.blockedDevices = config.settings.blockedDevices.filter(id => id !== deviceId);
-      saveConfig();
-      broadcast('timer:configUpdate', config);
-      broadcastDevices();
-    }
   });
 
   socket.on('timer:startTunnel', async () => {
@@ -620,9 +714,11 @@ async function startRemoteServer() {
   for (let port = preferredPort; port <= maxFallbackPort; port += 1) {
     try {
       const listeningPort = await listenOnPort(port);
-      updateServerUrl(listeningPort);
+      activePort = listeningPort;
       serverStarted = true;
-      console.log(`Remote control server running at ${serverUrl}`);
+      refreshNetwork();
+      setInterval(refreshNetwork, NETWORK_CHECK_MS);
+      console.log(`Remote control server running at ${serverUrl || config.hostUrl}`);
       console.log(`-------------------------------------------`);
       console.log(`SECURITY PIN: ${config.settings.securityPin}`);
       console.log(`-------------------------------------------`);
@@ -656,14 +752,15 @@ function createMainWindow() {
   });
 
   if (serverStarted && hasControllerBuild) {
-    mainWindow.loadURL(serverUrl);
+    // Loopback works whatever the network is doing.
+    mainWindow.loadURL(config.hostUrl);
   } else {
     mainWindow.loadFile('renderer.html');
   }
 
   // Send server info to local renderer when ready
   mainWindow.webContents.on('did-finish-load', () => {
-    mainWindow.webContents.send('server:info', { url: serverUrl });
+    mainWindow.webContents.send('server:info', { url: serverUrl || config.hostUrl });
   });
 
     mainWindow.on('closed', () => {
@@ -928,10 +1025,14 @@ function broadcast(channel, data) {
   } else if (channel === 'timer:notes') {
     io.emit('timer:notes', data);
   } else if (channel === 'timer:flash') {
-    io.emit('timer:flash');
+    io.emit('timer:flash', data);
+  } else if (channel === 'timer:previewTransition') {
+    io.emit('timer:previewTransition');
   } else if (channel === 'timer:projectorStatus') {
     // Broadcast hardware status to all remote controllers
     io.emit('timer:projectorStatus', data);
+  } else if (channel === 'timer:network') {
+    io.to(CONTROLLER_ROOM).emit('timer:network', data);
   } else if (channel === 'timer:ndiStatus') {
     io.emit('timer:ndiStatus', data);
   }
@@ -1035,26 +1136,29 @@ function announcePlaylistItem(index) {
   requestSpeech(itemTitle);
 }
 
+// The sockets stay connected, so the device can enter the PIN again straight away.
+function signOutRemotes(message) {
+  logins.revokeAll();
+  io.sockets.sockets.forEach((socket) => {
+    const role = socket.data.role;
+    const pinRequired = role === 'controller' ? config.settings.requirePinController : config.settings.requirePinProjector;
+    if (!role || !pinRequired) return;
+    socket.data.role = null;
+    socket.leave(CONTROLLER_ROOM);
+    const device = remoteDevices.get(socket.id);
+    if (device) device.isAuthenticated = false;
+    socket.emit('auth:error', message);
+  });
+  broadcastDevices();
+}
+
 function refreshSecurityPin() {
   const newPin = Math.floor(1000 + Math.random() * 9000).toString();
   config.settings.securityPin = newPin;
   pinFailures = [];
   saveConfig();
 
-  io.sockets.sockets.forEach((socket) => {
-    const dev = remoteDevices.get(socket.id);
-    if (!dev) return;
-
-    const pinRequired = socket.data.role === 'controller'
-      ? config.settings.requirePinController
-      : config.settings.requirePinProjector;
-
-    if (pinRequired) {
-      socket.emit('auth:error', 'Security code has been refreshed. Please re-authenticate.');
-      socket.disconnect(true);
-      remoteDevices.delete(socket.id);
-    }
-  });
+  signOutRemotes('Security code has been refreshed. Please re-authenticate.');
 
   broadcast('timer:configUpdate', config);
   broadcastDevices();
@@ -1072,6 +1176,8 @@ function getTimerState(extra = {}) {
     customTitle,
     customNotes,
     currentTitle: getRunningItemTitle(),
+    attention: activeAttention,
+    network,
     ...extra
   };
 }
@@ -1086,7 +1192,10 @@ const timer = createTimerEngine({
   onUpdate: () => broadcast('timer:update', getTimerState()),
   onFinished: () => broadcast('timer:finished', {}),
   onStart: announcePlaylistItem,
-  onAdvance: (item) => setProjectorNotes(item.notes || ""),
+  onAdvance: (item) => {
+    customTitle = item.title || "";
+    setProjectorNotes(item.notes || "");
+  },
   onRunningChange: updateProjectorKeepAlive,
 });
 
@@ -1119,9 +1228,37 @@ ipcMain.handle('timer:seek', (event, ms) => {
   timer.seek(ms);
 });
 
-ipcMain.handle('timer:flash', () => {
-  broadcast('timer:flash');
+// The effect running now, so screens that join or reload can show and stop it.
+let activeAttention = null;
+let attentionTimeout = null;
+
+function getAttention(options) {
+  clearTimeout(attentionTimeout);
+  activeAttention = normalizeAttention(options, config.settings.attention);
+  broadcast('timer:flash', activeAttention);
+  if (activeAttention.durationSec) {
+    attentionTimeout = setTimeout(() => { activeAttention = null; }, activeAttention.durationSec * 1000);
+  }
+}
+
+function stopAttention() {
+  clearTimeout(attentionTimeout);
+  activeAttention = null;
+  broadcast('timer:flash', { stop: true });
+}
+
+Object.entries(mediaActions).forEach(([channel, run]) => {
+  ipcMain.handle(channel, (event, payload) => run(payload));
 });
+ipcMain.handle('timer:signOutAll', () => signOutRemotes('Signed out. Enter the PIN again.'));
+ipcMain.handle('app:openExternal', (event, url) => {
+  if (/^https?:\/\//i.test(String(url))) return shell.openExternal(url);
+});
+ipcMain.handle('timer:flash', (event, options) => getAttention(options));
+ipcMain.handle('timer:stopFlash', () => stopAttention());
+ipcMain.handle('timer:skipTransition', () => timer.skipTransition());
+ipcMain.handle('timer:toggleHold', () => timer.toggleHold());
+ipcMain.handle('timer:previewTransition', () => broadcast('timer:previewTransition'));
 
 ipcMain.handle("timer:getState", () => getTimerState({
   config,
@@ -1135,25 +1272,14 @@ ipcMain.handle('clipboard:write', (event, text) => {
   return true;
 });
 
-ipcMain.handle("timer:savePreset", (event, preset) => {
-  config.customPresets.push(preset);
-  saveConfig();
-  broadcast('timer:configUpdate', config);
-});
-
-ipcMain.handle("timer:deletePreset", (event, id) => {
-  config.customPresets = config.customPresets.filter(p => p.id !== id);
-  saveConfig();
-  broadcast('timer:configUpdate', config);
-});
+ipcMain.handle("timer:savePreset", (event, preset) => savePreset(preset));
+ipcMain.handle("timer:deletePreset", (event, id) => deletePreset(id));
 
 ipcMain.handle("timer:setTitle", (event, title) => {
   customTitle = title || "";
   broadcast("timer:title", { title: customTitle });
 });
-ipcMain.handle('timer:saveSettings', (event, settings) => {
-  applySettingsUpdate(settings);
-});
+ipcMain.handle('timer:saveSettings', (event, settings) => applySettingsUpdate(settings));
 
 ipcMain.handle("timer:setNotes", (event, notes) => {
   setProjectorNotes(notes);
@@ -1261,31 +1387,8 @@ ipcMain.handle('timer:stopTunnel', () => {
 });
 
 // DEVICE AUTHORITY IPCs
-ipcMain.handle('timer:blockDevice', (event, { socketId, deviceId }) => {
-  if (deviceId && !config.settings.blockedDevices.includes(deviceId)) {
-    config.settings.blockedDevices.push(deviceId);
-    saveConfig();
-  }
-  const socket = io.sockets.sockets.get(socketId);
-  if (socket) {
-    socket.emit('auth:error', 'Access revoked by production director');
-    socket.disconnect(true);
-  }
-  broadcast('timer:configUpdate', config);
-  broadcastDevices();
-  return true;
-});
-
-ipcMain.handle('timer:unblockDevice', (event, deviceId) => {
-  if (deviceId) {
-    config.settings.blockedDevices = config.settings.blockedDevices.filter(id => id !== deviceId);
-    saveConfig();
-    broadcast('timer:configUpdate', config);
-    broadcastDevices();
-    return true;
-  }
-  return false;
-});
+ipcMain.handle('timer:blockDevice', (event, { socketId, deviceId }) => blockDevice(socketId, deviceId));
+ipcMain.handle('timer:unblockDevice', (event, deviceId) => unblockDevice(deviceId));
 
 ipcMain.handle('timer:refreshPin', () => {
   return refreshSecurityPin();

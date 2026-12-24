@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { loadConfigFile, saveConfigFile, CONFIG_VERSION } = require('../config-store');
+const { loadConfigFile, saveConfigFile, ensureItemIds, CONFIG_VERSION } = require('../config-store');
 
 const DEFAULTS = {
   customPresets: [],
@@ -32,7 +32,8 @@ test('an older file is backed up, upgraded and keeps its settings', () => {
 
   assert.strictEqual(config.settings.securityPin, '4821');
   assert.deepStrictEqual(config.settings.wrapUp, { yellowMs: 60000, redMs: 5000 });
-  assert.deepStrictEqual(config.settings.playlists, [{ title: 'A' }]);
+  assert.strictEqual(config.settings.playlists[0].title, 'A');
+  assert.ok(config.settings.playlists[0].id);
   assert.strictEqual(fs.readFileSync(`${file}.backup-v0`, 'utf8'), original);
   assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).configVersion, CONFIG_VERSION);
 });
@@ -49,4 +50,18 @@ test('an unreadable file is copied aside before the defaults are used', () => {
   assert.deepStrictEqual(loadConfigFile(file, DEFAULTS, SILENT), DEFAULTS);
   const copy = fs.readdirSync(directory).find((name) => name.includes('.unreadable-'));
   assert.strictEqual(fs.readFileSync(path.join(directory, copy), 'utf8'), '{ broken');
+});
+
+test('playlist items get unique ids and keep the ones they have', () => {
+  const [first, copy, fresh] = ensureItemIds([{ id: 'x' }, { id: 'x' }, {}]);
+  assert.strictEqual(first.id, 'x');
+  assert.notStrictEqual(copy.id, 'x');
+  assert.ok(fresh.id);
+});
+
+test('typed text sizes become slider positions', () => {
+  const { file } = tempConfig(JSON.stringify({ settings: { appearance: { titleSize: '6vh', barHeight: '12px' } } }));
+  const { appearance } = loadConfigFile(file, DEFAULTS).settings;
+  assert.strictEqual(appearance.titleSize, 50);
+  assert.strictEqual(appearance.barHeight, 50);
 });

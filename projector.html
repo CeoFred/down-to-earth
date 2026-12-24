@@ -11,23 +11,27 @@
         --danger-color: #ef4444;
         --ring-size: 80vh;
 
+        /* One hundredth of the screen box; projector-layout.js keeps these current. */
+        --uvw: 1vw;
+        --uvh: 1vh;
+
         /* Customizable Appearance Variables */
-        --timer-size: 24vw;
+        --timer-size: calc(24 * var(--uvw));
         --timer-color: #ffffff;
         --timer-font: "Avenir Next", Avenir, "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
 
-        --title-size: 6vh;
+        --title-size: calc(6 * var(--uvh));
         --title-color: rgba(255, 255, 255, 0.8);
         --title-font: "Avenir Next", Avenir, "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
 
-        --notes-size: 4.5vh;
+        --notes-size: calc(4.5 * var(--uvh));
         --notes-color: #ffffff;
         --notes-font: "Avenir Next", Avenir, "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
 
-        --clock-size: 17vh;
+        --clock-size: calc(17 * var(--uvh));
         --clock-color: rgba(255, 255, 255, 0.83);
 
-        --bar-height: 1.5vh; /* Standard talent bar height */
+        --bar-height: calc(1.5 * var(--uvh)); /* Standard talent bar height */
       }
 
       *, *::before, *::after {
@@ -41,7 +45,9 @@
         color: var(--text-color);
         /* 🧬 Use dvh to account for mobile browser bars */
         height: 100dvh; 
-        width: 100vw;
+        width: 100%;
+        /* Keep clear of notches and rounded corners. */
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
         overflow: hidden;
         font-family: "Avenir Next", Avenir, "Trebuchet MS", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         display: flex;
@@ -52,7 +58,27 @@
         cursor: default;
       }
 
-      /* Animated Background Layer */
+      /* The root keeps the black base, so layers behind the page stay visible. */
+      body { background: transparent; }
+
+      #backdrop, #backdrop-dim { position: fixed; inset: 0; pointer-events: none; }
+      #backdrop { z-index: -3; }
+      #backdrop-dim { z-index: -2; background: #000; opacity: 0; }
+      #backdrop > * { width: 100%; height: 100%; object-fit: cover; display: block; }
+      #enable-sound {
+        position: fixed;
+        right: 2vw;
+        bottom: calc(var(--bar-height) + 2vh);
+        z-index: 4000;
+        padding: 1.5vh 2vw;
+        border: 0;
+        border-radius: 100px;
+        background: #3b82f6;
+        color: #fff;
+        font: 700 max(14px, calc(2.5 * var(--uvh))) system-ui, sans-serif;
+      }
+
+      /* Warning and overtime tints, over whatever the background is */
       #bg-layer {
         position: fixed;
         top: 0;
@@ -60,17 +86,16 @@
         width: 100%;
         height: 100%;
         z-index: -1;
-        background: radial-gradient(circle at center, #1e3a8a 0%, #000 70%);
         opacity: 0.6;
         transition: background 1s ease;
       }
 
       #bg-layer.urgency {
-        background: radial-gradient(circle at center, #7f1d1d 0%, #000 70%);
+        background: radial-gradient(circle at center, #7f1d1d 0%, transparent 70%);
       }
 
       #bg-layer.overtime {
-        background: radial-gradient(circle at center, #991b1b 0%, #310000 70%);
+        background: radial-gradient(circle at center, #991b1b 0%, #31000099 70%);
         animation: bg-pulse 2s infinite alternate;
       }
 
@@ -90,28 +115,28 @@
         letter-spacing: 0.04em;
         line-height: 1.05;
         text-transform: uppercase;
-        width: 95vw;
-        max-width: 95vw;
-        overflow: hidden;
-        overflow-wrap: anywhere;
-        word-break: break-word;
-        hyphens: auto;
-        flex-shrink: 1; 
-        min-height: 0; /* Professional flex-shrink override */
+        width: 95%;
+        flex-shrink: 0;
       }
 
       #label {
-        font-size: clamp(20px, 10vw, 15vh);
+        font-size: min(calc(7 * var(--uvw)), calc(10 * var(--uvh)));
+        width: 95%;
+        text-align: center;
         font-weight: 1000;
         margin: 0;
         color: var(--danger-color);
         text-shadow: 0 0 40px rgba(239, 68, 68, 0.5);
-        flex-shrink: 1;
-        min-height: 0;
+        flex-shrink: 0;
       }
 
+      /* Space for the overtime digits to pulse into. */
+      #label:not(:empty) { margin-bottom: calc(2 * var(--uvh)); }
+
       #time {
-        font-size: var(--timer-size);
+        /* Leave room for a tall bar. */
+        font-size: min(var(--timer-size), calc((100vh - var(--bar-height)) * 0.5));
+        white-space: nowrap;
         font-weight: 800;
         color: var(--timer-color);
         font-family: var(--timer-font);
@@ -125,11 +150,12 @@
       }
 
       #clock {
-        font-size: var(--clock-size);
+        font-size: min(var(--clock-size), calc((100vh - var(--bar-height)) * 0.18));
         font-weight: 600;
         color: var(--clock-color);
         font-family: var(--timer-font);
-        margin-top: 1.5vh;
+        margin-top: calc(1.5 * var(--uvh));
+        white-space: nowrap;
         letter-spacing: 0.05em;
         display: none; /* Controlled via settings */
       }
@@ -141,122 +167,134 @@
       }
 
       body.has-notes #time {
-        font-size: 14vw; /* Shrunk but visible */
-      }
-
-      body.has-notes #title {
-        flex-shrink: 2;
+        font-size: min(var(--timer-size), calc(14 * var(--uvw))); /* Shrunk but visible */
       }
       
-      /* Horizon Split Transition (Full Screen) */
-      #next-item-preview {
+      /* ---- Between playlist items ---- */
+      #stage {
+        --stage-bg: radial-gradient(circle at center, #450a0a 0%, #000 75%);
+        --stage-next-bg: radial-gradient(circle at 50% 40%, #1e3a8a 0%, #020617 75%);
+        --stage-accent: #60a5fa;
+        --stage-glow: 0 0 6vh rgba(255, 255, 255, 0.55);
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
         display: none;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        width: 100%;
-        animation: card-reveal 0.8s cubic-bezier(0.16, 1, 0.3, 1);
-      }
-
-      body.transition-mode #next-item-preview {
-        display: flex;
-        flex: 1.5; /* Takes upper portion */
-        z-index: 100;
-        margin-top: -5vh; 
-      }
-
-      .next-badge {
-        background: var(--accent-color);
-        color: #000;
-        font-weight: 900;
-        font-size: 2.5vh;
-        padding: 1vh 3vw;
-        border-radius: 100px;
-        text-transform: uppercase;
-        letter-spacing: 0.4em;
-        margin-bottom: 5vh;
-        box-shadow: 0 0 4vh rgba(var(--accent-rgb), 0.4);
-      }
-
-      .next-title {
-        font-size: clamp(60px, 15vw, 20vh);
-        font-weight: 1000;
-        color: #fff;
+        gap: 3vh;
         text-align: center;
-        line-height: 0.95;
-        width: 95vw;
-        max-width: 95vw;
-        max-height: 46vh;
+        text-transform: uppercase;
+        background: var(--stage-bg);
+        font-family: var(--title-font);
         overflow: hidden;
-        text-shadow: 0 20px 80px rgba(0,0,0,0.8);
+      }
+      #stage.theme-bold {
+        --stage-bg: #dc2626;
+        --stage-next-bg: #facc15;
+        --stage-accent: #000;
+        --stage-glow: none;
+      }
+      #stage.theme-bold.act-next, #stage.theme-bold.act-handover { color: #000; }
+      #stage.theme-minimal {
+        --stage-bg: #000;
+        --stage-next-bg: #000;
+        --stage-accent: #fff;
+        --stage-glow: none;
+      }
+      #stage.active, #stage.leaving { display: flex; }
+      #stage.act-next, #stage.act-handover { background: var(--stage-next-bg); }
+      #stage.leaving { animation: stage-open 0.7s ease-in forwards; }
+      @keyframes stage-open {
+        from { clip-path: circle(150% at 50% 50%); }
+        to { clip-path: circle(0% at 50% 50%); }
+      }
+
+      #stage-message, #stage-title {
+        width: 92vw;
+        max-height: 40vh;
+        line-height: 1;
+        font-weight: 900;
+        overflow: hidden;
         overflow-wrap: anywhere;
-        word-break: break-word;
-        hyphens: auto;
       }
-
-      .transition-divider {
-        width: 90vw;
-        height: 1px;
-        background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
-        margin: 6vh 0;
-        display: none; /* Controlled by body class */
-        position: relative;
+      #stage-message { font-size: calc(18 * var(--uvh)); text-shadow: var(--stage-glow); display: none; overflow: visible; }
+      #stage-message span { display: inline-block; }
+      #stage-message span span { animation: letter-land 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) backwards; }
+      @keyframes letter-land {
+        from { opacity: 0; transform: translateY(-8vh) scale(1.8); }
       }
+      .act-timeup #stage-message, .act-end #stage-message { display: block; }
 
-      body.transition-mode .transition-divider {
-        display: block;
-      }
-
-      .transition-progress-container {
+      /* Burst of light and shockwave when time runs out */
+      #stage::before, #stage::after {
+        content: "";
         position: absolute;
-        top: -2px;
-        left: 0;
-        width: 100%;
-        height: 5px;
-        background: rgba(255, 255, 255, 0.05);
-        border-radius: 100px;
-        overflow: hidden;
+        left: 50%;
+        top: 50%;
+        width: 40vmin;
+        height: 40vmin;
+        border-radius: 50%;
+        translate: -50% -50%;
+        opacity: 0;
+        pointer-events: none;
+      }
+      #stage.act-timeup::before { background: radial-gradient(circle, #fff 0%, transparent 65%); animation: burst 0.9s ease-out; }
+      #stage.act-timeup::after { border: 1.5vmin solid #fff; animation: shockwave 1.2s ease-out 0.1s; }
+      @keyframes burst { from { opacity: 0.95; scale: 0.2; } to { opacity: 0; scale: 3; } }
+      @keyframes shockwave { from { opacity: 0.9; scale: 0.1; } to { opacity: 0; scale: 6; } }
+
+      #stage > :not(#stage-decor) { position: relative; z-index: 1; }
+      #stage-decor { position: absolute; inset: 0; pointer-events: none; }
+      #stage-up-next, #stage-title-mask, #stage-dial { display: none; }
+      .act-next #stage-up-next, .act-handover #stage-up-next { display: block; }
+      .act-next #stage-title-mask, .act-handover #stage-title-mask { display: block; overflow: hidden; }
+      .act-next #stage-title, .act-handover #stage-title { animation: title-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+      @keyframes title-rise { from { translate: 0 110%; } }
+      #stage-up-next { color: var(--stage-accent); font-size: calc(2.8 * var(--uvh)); font-weight: 800; letter-spacing: 0.5em; }
+      #stage-title { font-size: calc(8 * var(--uvh)); max-height: 18vh; }
+
+      /* The countdown is the main thing on screen. */
+      .act-next #stage-dial, .act-handover #stage-dial { display: grid; place-items: center; }
+      #stage-dial { width: 64vmin; height: 64vmin; flex-shrink: 0; }
+      #stage-dial svg { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke-width: 4; overflow: visible; }
+      #stage-dial .track { stroke: currentColor; opacity: 0.15; }
+      #stage-ring { stroke: var(--stage-accent); stroke-linecap: round; stroke-dasharray: 282.74; transition: stroke-dashoffset 0.25s linear; }
+      #stage-count { position: relative; font-size: 30vmin; line-height: 1; font-weight: 900; font-variant-numeric: tabular-nums; }
+      .act-handover #stage-dial { animation: handover-pulse 1s ease-in-out infinite; }
+      @keyframes handover-pulse { 50% { scale: 1.08; } }
+      .act-handover::after { border: 1vmin solid var(--stage-accent); animation: shockwave 1s ease-out infinite; }
+      #stage.held #stage-dial { animation: none; opacity: 0.6; }
+
+      @media (prefers-reduced-motion: reduce) {
+        #stage, #stage *, #stage::before, #stage::after { animation: none !important; transition: none !important; }
+        #stage.leaving { display: none; }
       }
 
-      #transition-progress-fill {
-        height: 100%;
-        width: 0%;
-        background: linear-gradient(90deg, var(--accent-color), #fff, var(--accent-color));
-        box-shadow: 0 0 3vh var(--accent-color);
-        transition: width 0.15s linear;
+      /* ---- Rundown strip ---- */
+      #rundown {
+        position: fixed;
+        top: calc(env(safe-area-inset-top) + 1.5vh);
+        left: calc(env(safe-area-inset-left) + 2vw);
+        right: calc(env(safe-area-inset-right) + 2vw);
+        z-index: 900;
+        display: flex;
+        align-items: center;
+        gap: 1.5vw;
+        font-size: calc(2.6 * var(--uvh));
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.75);
       }
+      #rundown[hidden], #attention[hidden] { display: none; }
+      #rundown-strip { flex: 1; display: flex; gap: 0.4vw; }
+      #rundown-strip i { flex: 1; height: 0.8vh; border-radius: 1vh; background: rgba(255, 255, 255, 0.15); }
+      #rundown-strip i.done { background: rgba(255, 255, 255, 0.5); }
+      #rundown-strip i.current { background: var(--bar-color); }
+      body.has-rundown .content-wrapper { padding-top: 7vh; }
 
-      body.transition-mode #time {
-        position: relative;
-        font-size: 14vw !important;
-        opacity: 0.9;
-        color: var(--danger-color);
-        text-shadow: 0 0 40px rgba(239, 68, 68, 0.5);
-        margin-top: 0;
-        z-index: 101;
-        flex: 1; /* Takes lower portion */
-        display: flex !important;
-        align-items: flex-start;
-      }
-
-      body.transition-mode .content-wrapper {
-        justify-content: center;
-        height: 100vh;
-        gap: 0;
-      }
-
-      @keyframes card-reveal {
-        from { opacity: 0; transform: translateY(40px) scale(0.9); }
-        to { opacity: 1; transform: translateY(0) scale(1); }
-      }
-
-      body.transition-mode #title,
-      body.transition-mode #notes-container,
-      body.transition-mode .progress-container,
-      body.transition-mode #label,
-      body.transition-mode #clock {
-        display: none !important;
-      }
+      /* ---- Get Attention, whole screen ---- */
+      #attention { position: fixed; inset: 0; z-index: 3000; pointer-events: none; }
 
       @keyframes slide-up {
         from { opacity: 0; transform: translateY(30px); }
@@ -383,33 +421,6 @@
         animation: heartbeat 1.2s infinite ease-in-out !important;
       }
 
-      /* ⚡️ Flash & Shake Signaling */
-      @keyframes energetic-shake {
-        0%, 100% { transform: translate(0, 0); }
-        25% { transform: translate(-4px, -2px); }
-        75% { transform: translate(4px, 2px); }
-      }
-
-      body.flash-blast {
-        background: rgba(255, 255, 255, 0.35) !important;
-        transition: background 0.15s ease;
-      }
-
-      .flash-active {
-        animation: energetic-shake 0.2s infinite !important;
-        filter: brightness(1.6) drop-shadow(0 0 20px rgba(255,255,255,0.6)) !important;
-        color: #fff !important;
-        text-shadow: 0 0 30px rgba(255, 255, 255, 0.8) !important;
-        z-index: 9999 !important;
-      }
-
-      .notes-flash {
-        animation: energetic-shake 0.25s infinite !important;
-        background: rgba(255, 255, 255, 0.15) !important;
-        box-shadow: 0 0 40px rgba(255, 255, 255, 0.2) !important;
-        border-radius: 24px;
-      }
-
       /* Rich Message Styles */
       @keyframes message-pulse {
         0%, 100% { transform: scale(1); filter: brightness(1); }
@@ -425,9 +436,7 @@
         opacity: 1 !important;
         display: flex !important;
         transform: scale(1.3) !important;
-        width: 73vw;
-        max-width: 73vw;
-        max-height: 64vh;
+        width: 73%;
         z-index: 1000 !important;
         text-shadow: 0 0 30px rgba(0,0,0,0.5);
       }
@@ -451,10 +460,10 @@
         justify-content: center;
         width: 100%;
         min-height: 0;
-        padding: 2vh 0;
-        gap: 1.5vh;
+        padding: calc(2 * var(--uvh)) 0;
+        gap: calc(1.5 * var(--uvh));
         overflow: hidden;
-        transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: opacity 0.4s, transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
       }
 
       /* Focus Mode Layout Engine */
@@ -491,16 +500,13 @@
       }
 
       #notes-container {
-        width: 95vw;
-        max-width: 95vw;
-        max-height: 45vh;
-        padding: 1vh 0;
+        width: 95%;
+        padding: calc(1 * var(--uvh)) 0;
         text-align: center;
         opacity: 0;
         display: none;
         z-index: 100;
-        flex-shrink: 1;
-        min-height: 0;
+        flex-shrink: 0;
       }
 
       #notes-container.active {
@@ -509,7 +515,6 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        flex-grow: 1; /* Use available vertical space */
         overflow: hidden;
       }
 
@@ -523,12 +528,16 @@
         text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
         white-space: pre-wrap; /* Multi-line support */
         width: 100%;
-        max-height: 100%;
         display: block;
-        overflow: hidden;
-        overflow-wrap: anywhere;
-        word-break: break-word;
-        hyphens: auto;
+      }
+
+      /* A landscape phone is too short for the full PIN card. */
+      @media (max-height: 460px) {
+        #remoteAuthOverlay > div { padding: 14px 24px !important; }
+        #remoteAuthOverlay > div > div:first-child { display: none; }
+        #remoteAuthOverlay p { margin-bottom: 10px !important; }
+        #remotePinInput { height: 48px !important; margin-bottom: 10px !important; }
+        #authSubmitBtn { padding: 10px !important; }
       }
 
       #notes-label {
@@ -541,9 +550,34 @@
         display: block;
       }
     </style>
+    <link rel="stylesheet" href="transition-themes.css" />
   </head>
   <body>
+    <div id="backdrop"></div>
+    <div id="backdrop-dim"></div>
     <div id="bg-layer"></div>
+    <button id="enable-sound" type="button" hidden>Tap to allow sound</button>
+
+    <div id="rundown" hidden>
+      <span id="rundown-count"></span>
+      <div id="rundown-strip"></div>
+    </div>
+
+    <div id="stage" aria-live="polite">
+      <div id="stage-decor"></div>
+      <div id="stage-message"></div>
+      <div id="stage-up-next">Up next</div>
+      <div id="stage-title-mask"><div id="stage-title"></div></div>
+      <div id="stage-dial">
+        <svg viewBox="0 0 100 100">
+          <circle class="track" cx="50" cy="50" r="45" />
+          <circle id="stage-ring" cx="50" cy="50" r="45" />
+        </svg>
+        <div id="stage-count"></div>
+      </div>
+    </div>
+
+    <div id="attention" hidden></div>
     
     <div class="content-wrapper">
       <div id="title"></div>
@@ -558,17 +592,6 @@
         <p id="notes-content"></p>
       </div>
 
-      <!-- Horizon Split Transition -->
-      <div id="next-item-preview">
-        <div class="next-badge">Up Next</div>
-        <div id="next-title-text" class="next-title">Opening Segment</div>
-      </div>
-
-      <div class="transition-divider">
-        <div class="transition-progress-container">
-          <div id="transition-progress-fill"></div>
-        </div>
-      </div>
     </div>
 
     <div class="progress-container">
@@ -578,6 +601,11 @@
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
+    <script src="text-size.js"></script>
+    <script src="projector-layout.js"></script>
+    <script src="alarm-sounds.js"></script>
+    <script src="projector-background.js"></script>
+    <script src="projector-effects.js"></script>
     <script src="projector.js"></script>
 
     <!-- REMOTE PIN OVERLAY (Visible only when remote and unauthenticated) -->

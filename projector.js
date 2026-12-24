@@ -1,20 +1,14 @@
-function formatTime(ms) {
+// MM:SS, or H:MM:SS from an hour up.
+function timeParts(ms) {
   const totalSeconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(
-    2,
-    "0"
-  )}`;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const parts = [minutes, totalSeconds % 60].map((part) => String(part).padStart(2, "0"));
+  return hours ? [String(hours), ...parts] : parts;
 }
 
 function formatTimeHTML(ms) {
-  const totalSeconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${String(minutes).padStart(2, "0")}<span class="timer-symbol">:</span>${String(seconds).padStart(2, "0")}`;
+  return timeParts(ms).join('<span class="timer-symbol">:</span>');
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
@@ -52,10 +46,24 @@ window.addEventListener('DOMContentLoaded', async () => {
       onTitle: (cb) => socket.on('timer:title', cb),
       onNotes: (cb) => socket.on('timer:notes', cb),
       onConfigUpdate: (cb) => socket.on('timer:configUpdate', cb),
-      submitPin: (pin) => socket.emit('register', { pin, clientType: 'projector', deviceId: getDeviceId(), userAgent: navigator.userAgent }),
-      onAuth: (cb) => socket.on('registered', (res) => cb(res.success)),
-      onFlash: (cb) => socket.on('timer:flash', cb)
+      submitPin: (pin) => register({ pin }),
+      onAuth: (cb) => socket.on('registered', (res) => {
+        // Kept so a refresh does not ask for the PIN again.
+        if (res.token) localStorage.setItem('projector_session', res.token);
+        else if (!res.success) localStorage.removeItem('projector_session');
+        cb(res.success);
+      }),
+      onFlash: (cb) => socket.on('timer:flash', cb),
+      onFinished: (cb) => socket.on('timer:finished', cb),
+      onPreviewTransition: (cb) => socket.on('timer:previewTransition', cb)
     };
+
+    const register = (proof) =>
+      socket.emit('register', { ...proof, clientType: 'projector', deviceId: getDeviceId(), userAgent: navigator.userAgent });
+    socket.on('auth:error', () => {
+      localStorage.removeItem('projector_session');
+      document.getElementById('remoteAuthOverlay').style.display = 'flex';
+    });
 
     const overlay = document.getElementById('remoteAuthOverlay');
     const pinInput = document.getElementById('remotePinInput');
@@ -87,7 +95,9 @@ window.addEventListener('DOMContentLoaded', async () => {
       const pinRequired = state?.config?.settings?.requirePinProjector !== false;
       if (!pinRequired) {
         // Auto-authenticate — no PIN needed
-        socket.emit('register', { pin: '', clientType: 'projector', deviceId: getDeviceId(), userAgent: navigator.userAgent });
+        register({ pin: '' });
+      } else if (localStorage.getItem('projector_session')) {
+        register({ token: localStorage.getItem('projector_session') });
       } else {
         // Show PIN overlay
         if (overlay) overlay.style.display = 'flex';
@@ -125,8 +135,25 @@ window.addEventListener('DOMContentLoaded', async () => {
     const bgLayer = document.getElementById('bg-layer');
     let lastZone = 'green';
     let audioCtx = null;
-    let isFlashActive = false;
     let fitRaf = null;
+    let wasOvertime = false;
+    let showHadEnded = null;
+
+    const stage = createStage({
+      playBeep: (freq, duration) => playBeep(freq, duration),
+      fitText: (element) => window.DTELayout.fitBlock(element),
+    });
+
+    const backdrop = createBackdrop();
+    // The projector window is a local file, so uploads come from the host's address.
+    const mediaBase = () =>
+      location.protocol === 'file:' ? (window.lastConfig || state.config).hostUrl : '';
+
+    // Sounds on this screen, when the alarm is set to play here.
+    const soundButton = document.getElementById('enable-sound');
+    const playsHere = () => ['projector', 'both'].includes((window.lastConfig || state.config)?.settings?.alarm?.output);
+    const offerSound = () => { soundButton.hidden = !(playsHere() && window.DTESounds.isBlocked()); };
+    soundButton.onclick = () => window.DTESounds.unlock().then(offerSound);
 
     function playBeep(freq = 880, duration = 0.15) {
       try {
@@ -197,25 +224,52 @@ window.addEventListener('DOMContentLoaded', async () => {
         second: '2-digit', 
         hour12: true 
       });
+      scheduleLayoutFit();
     }
 
-    function render({ remainingMs, totalMs, isOvertime, overtimeMs, isPaused, isRunning, currentPlaylistIndex, currentTitle, activeWrapUp }) {
+    function setTimeHTML(html) {
+      timeDisplay.innerHTML = html;
+    }
+
+    // The 3, 2, 1 before a delayed timer starts. Silent.
+    function renderCountdown(startsInMs) {
+      label.style.display = 'none';
+      timeDisplay.style.display = 'block';
+      setTimeHTML(String(Math.ceil(startsInMs / 1000)));
+    }
+
+    function render({ remainingMs, totalMs, isOvertime, overtimeMs, isPaused, isRunning, currentPlaylistIndex, currentTitle, activeWrapUp, isStarting, startsInMs, transition, showEnded }) {
       const config = (window.lastConfig || state.config);
       const vis = config?.settings?.visibility || { showTimer: true, showBar: true, showTitle: true, showNotes: true, showClock: false };
       const wrapUp = activeWrapUp || config?.settings?.wrapUp || { yellowMs: 60000, redMs: 30000, flashOnRed: true, flashOnOvertime: true };
 
       const clockEl = document.getElementById('clock');
-      if (clockEl) clockEl.style.display = vis.showClock ? 'block' : 'none';
+      if (clockEl) clockEl.style.display = vis.showClock && !isStarting ? 'block' : 'none';
 
       const container = document.querySelector('.progress-container');
       const timerStack = document.querySelector('.timer-stack');
 
+      // Keep the alarm ringing when the show simply moves on or ends.
+      if ((wasOvertime && !isOvertime && !showEnded) || (!isRunning && !showEnded)) window.DTESounds.stop();
+      wasOvertime = isOvertime;
+
+      // A real transition or countdown always replaces a preview.
+      if (stage.isPreviewing() && (isRunning || (stage.isClosing() && !showEnded))) stage.stopPreview();
+      // Only when it happens in front of us, not when a screen joins later.
+      if (showEnded && showHadEnded === false) stage.playClosing(config);
+      showHadEnded = Boolean(showEnded);
+      if (transition) stage.show(transition, config, currentPlaylistIndex);
+      else if (!stage.isPreviewing()) stage.hide();
+      stage.renderRundown(config, currentPlaylistIndex ?? -1, !transition && !isStarting);
+
       if (isOvertime) {
         if (titleEl) titleEl.style.display = 'none';
         if (timerStack) timerStack.style.display = (vis.showTimer || vis.showClock) ? 'flex' : 'none';
-        label.style.display = 'none';
+        const message = config?.settings?.show?.timeUpMessage ?? "Time's up";
+        label.textContent = message;
+        label.style.display = vis.showTimer && message ? 'block' : 'none';
         timeDisplay.style.display = vis.showTimer ? 'block' : 'none';
-        timeDisplay.innerHTML = `<span class="timer-symbol">-</span>${formatTimeHTML(overtimeMs)}`;
+        setTimeHTML(`<span class="timer-symbol">-</span>${formatTimeHTML(overtimeMs)}`);
         timeDisplay.classList.add('overtime');
         timeDisplay.classList.remove('pulsing');
         
@@ -229,51 +283,27 @@ window.addEventListener('DOMContentLoaded', async () => {
         
         setSegments(0, totalMs, wrapUp);
 
-        // Auto-Advance High Fidelity Transition
-        const isAutoAdvance = config?.settings?.autoAdvance;
-        const isTransitioning = isOvertime && isAutoAdvance && currentPlaylistIndex >= 0 && overtimeMs < 10000;
-        const nextIdx = (currentPlaylistIndex !== undefined ? currentPlaylistIndex : -1) + 1;
-        const nextItem = config?.settings?.playlists?.[nextIdx];
-
-        if (isTransitioning) {
-          document.body.classList.add('transition-mode');
-          const nextTextEl = document.getElementById('next-title-text');
-          if (nextTextEl) {
-            nextTextEl.textContent = nextItem ? nextItem.title : "End of Show";
-            scheduleLayoutFit();
-          }
-
-          // Update transition progress bar
-          const progressFill = document.getElementById('transition-progress-fill');
-          if (progressFill) {
-            const percent = Math.min(100, (overtimeMs / 10000) * 100);
-            progressFill.style.width = `${percent}%`;
-          }
-        } else {
-          document.body.classList.remove('transition-mode');
-          // Safety: reset progress bar when not transitioning
-          const progressFill = document.getElementById('transition-progress-fill');
-          if (progressFill) progressFill.style.width = '0%';
-        }
       } else {
         if (titleEl) {
-          titleEl.style.display = vis.showTitle ? 'block' : 'none';
+          titleEl.style.display = vis.showTitle && !isStarting ? 'block' : 'none';
           if (currentTitle !== undefined) titleEl.textContent = currentTitle;
-          scheduleLayoutFit();
         }
         if (timerStack) timerStack.style.display = (vis.showTimer || vis.showClock) ? 'flex' : 'none';
         label.style.display = vis.showTimer ? 'block' : 'none';
         label.textContent = '';
         timeDisplay.style.display = vis.showTimer ? 'block' : 'none';
-        timeDisplay.innerHTML = formatTimeHTML(remainingMs);
+        if (isStarting) {
+          renderCountdown(startsInMs);
+        } else {
+          setTimeHTML(formatTimeHTML(remainingMs));
+        }
         timeDisplay.classList.remove('overtime');
         timeDisplay.classList.remove('overtime-pulse');
         
-        document.body.classList.remove('transition-mode');
         bgLayer.classList.remove('overtime');
 
         // Segment Entrance Animation Trigger
-        if (isRunning && remainingMs > 0 && !window.entranceTriggered) {
+        if (isRunning && !isStarting && remainingMs > 0 && !window.entranceTriggered) {
           window.entranceTriggered = true;
           const wrapper = document.querySelector('.content-wrapper');
           if (wrapper) {
@@ -290,7 +320,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         if (container) container.classList.remove('flashing-indefinite');
 
         // Urgency Logic (< 60s)
-        if (remainingMs > 0 && remainingMs <= 60000) {
+        if (!isStarting && remainingMs > 0 && remainingMs <= 60000) {
           timeDisplay.classList.add('pulsing');
           bgLayer.classList.add('urgency');
         } else {
@@ -298,29 +328,19 @@ window.addEventListener('DOMContentLoaded', async () => {
           bgLayer.classList.remove('urgency');
         }
 
-        // Apply Flash Persistent State
-        if (isFlashActive) {
-          timeDisplay.classList.add('flash-active');
-          const notesContainer = document.getElementById('notes-container');
-          if (notesContainer) notesContainer.classList.add('notes-flash');
-        } else {
-          timeDisplay.classList.remove('flash-active');
-          const notesContainer = document.getElementById('notes-container');
-          if (notesContainer) notesContainer.classList.remove('notes-flash');
-        }
-
         // Restore lastZone if we reset to high time
         if (remainingMs > wrapUp.yellowMs) lastZone = 'green';
 
         // Progress Bar Visibility
-        if (container) container.style.display = vis.showBar ? 'flex' : 'none';
+        if (container) container.style.display = vis.showBar && !isStarting ? 'flex' : 'none';
 
-        if (totalMs > 0) {
+        if (totalMs > 0 && !isStarting) {
           setSegments(remainingMs, totalMs, wrapUp);
         } else {
           setSegments(0, 1, wrapUp);
         }
       }
+      scheduleLayoutFit();
     }
 
     function updateNotes(notes) {
@@ -366,94 +386,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    function parsePixelValue(value) {
-      const parsed = parseFloat(value);
-      return Number.isFinite(parsed) ? parsed : 0;
-    }
-
-    function fitTextToBox(el, options = {}) {
-      if (!el || el.offsetParent === null) return;
-
-      const parent = options.parent || el.parentElement;
-      if (!parent) return;
-
-      el.style.fontSize = '';
-      const computed = getComputedStyle(el);
-      const basePx = parsePixelValue(computed.fontSize);
-      if (!basePx) return;
-
-      const minPx = options.minPx || 18;
-      const maxPx = options.maxPx || basePx;
-      const parentStyle = getComputedStyle(parent);
-      const widthPadding = parsePixelValue(parentStyle.paddingLeft) + parsePixelValue(parentStyle.paddingRight);
-      const heightPadding = parsePixelValue(parentStyle.paddingTop) + parsePixelValue(parentStyle.paddingBottom);
-      const maxWidth = Math.max(1, parent.clientWidth - widthPadding);
-      const maxHeight = Math.max(1, (options.maxHeight || parent.clientHeight) - heightPadding);
-
-      let low = minPx;
-      let high = Math.min(maxPx, basePx);
-      let best = low;
-
-      for (let i = 0; i < 14; i++) {
-        const mid = (low + high) / 2;
-        el.style.fontSize = `${mid}px`;
-
-        const fitsWidth = el.scrollWidth <= maxWidth + 1;
-        const fitsHeight = el.scrollHeight <= maxHeight + 1;
-
-        if (fitsWidth && fitsHeight) {
-          best = mid;
-          low = mid;
-        } else {
-          high = mid;
-        }
-      }
-
-      el.style.fontSize = `${Math.floor(best * 10) / 10}px`;
-    }
-
-    function fitTitleText() {
-      const title = document.getElementById('title');
-      if (!title || title.offsetParent === null || title.textContent.trim() === '') return;
-      const maxHeightRatio = document.body.classList.contains('has-notes') ? 0.32 : 0.48;
-      fitTextToBox(title, {
-        parent: document.querySelector('.content-wrapper') || title,
-        maxHeight: window.innerHeight * maxHeightRatio,
-        minPx: 20
-      });
-    }
-
-    function fitTransitionTitleText() {
-      const nextTitle = document.getElementById('next-title-text');
-      if (!nextTitle || nextTitle.offsetParent === null || nextTitle.textContent.trim() === '') return;
-      fitTextToBox(nextTitle, {
-        parent: nextTitle,
-        minPx: 24
-      });
-    }
-
-    function fitNotesText() {
-      const content = document.getElementById('notes-content');
-      const container = document.getElementById('notes-container');
-      if (!content || !container || !container.classList.contains('active')) return;
-      fitTextToBox(content, {
-        parent: container,
-        minPx: 18
-      });
-    }
-
-    function fitProjectorLayout() {
-      fitTitleText();
-      fitTransitionTitleText();
-      fitNotesText();
-    }
-
     function scheduleLayoutFit() {
       if (fitRaf) cancelAnimationFrame(fitRaf);
       fitRaf = requestAnimationFrame(() => {
         fitRaf = null;
-        fitProjectorLayout();
-        setTimeout(fitProjectorLayout, 80);
+        window.DTELayout.fitScreen();
+        // The transition screen is sized when it is shown, so redo it too.
+        stage.refit();
       });
     }
 
@@ -491,21 +430,24 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (settings.appearance) {
         const app = settings.appearance;
         const root = document.documentElement;
-        root.style.setProperty('--timer-size', app.timerSize);
+        const size = (key) => window.DTELayout.boxed(window.DTETextSize.sizeToCss(key, app[key]));
+        backdrop.apply(app.background, mediaBase());
+        root.style.setProperty('--timer-size', size('timerSize'));
         root.style.setProperty('--timer-color', app.timerColor);
         root.style.setProperty('--timer-font', resolveFontStack(app.timerFont));
-        root.style.setProperty('--title-size', app.titleSize);
+        root.style.setProperty('--title-size', size('titleSize'));
         root.style.setProperty('--title-color', app.titleColor);
         root.style.setProperty('--title-font', resolveFontStack(app.titleFont, 'Outfit'));
-        root.style.setProperty('--notes-size', app.notesSize);
+        root.style.setProperty('--notes-size', size('notesSize'));
         root.style.setProperty('--notes-color', app.notesColor);
         root.style.setProperty('--notes-font', resolveFontStack(app.notesFont, 'Outfit'));
         root.style.setProperty('--bar-color', app.barColor);
-        root.style.setProperty('--bar-height', app.barHeight);
-        root.style.setProperty('--clock-size', app.clockSize || '17vh');
+        root.style.setProperty('--bar-height', size('barHeight'));
+        root.style.setProperty('--clock-size', size('clockSize'));
         root.style.setProperty('--clock-color', app.clockColor || 'rgba(255,255,255,0.83)');
       }
       
+      offerSound();
       const nStr = window.currentNotes || state.customNotes || "";
       updateNotes(nStr);
       if (window.lastState) render(window.lastState);
@@ -572,34 +514,17 @@ window.addEventListener('DOMContentLoaded', async () => {
       updateNotes(notes);
     });
 
-    if (window.timerAPI.onFlash) {
-      window.timerAPI.onFlash(() => {
-        // Activate persistent flash state
-        isFlashActive = true;
-        
-        // Immediate physical blast effect (Flash the entire background white)
-        document.body.classList.add('flash-blast');
-        setTimeout(() => document.body.classList.remove('flash-blast'), 200);
+    window.timerAPI.onFinished?.(() => {
+      if (!playsHere()) return;
+      const { alarmSound, alarm } = (window.lastConfig || state.config).settings;
+      window.DTESounds.play(alarmSound, { ...alarm, mediaBase: mediaBase() });
+      offerSound();
+    });
 
-        // Immediate manual render to apply styles instantly
-        if (window.lastState || state) {
-          render(window.lastState || state);
-        }
-
-        // Auto-clear after production-safe interval (3s)
-        setTimeout(() => {
-          isFlashActive = false;
-          // Render again to clear styles
-          if (window.lastState || state) {
-            render(window.lastState || state);
-          }
-        }, 3000);
-        
-        // Trigger high-attention signaling beep
-        playBeep(1200, 0.1); 
-        setTimeout(() => playBeep(1200, 0.1), 150);
-      });
-    }
+    window.timerAPI.onFlash?.((options) => stage.getAttention(options));
+    window.timerAPI.onPreviewTransition?.(() => {
+      if (!window.lastState?.isRunning) stage.playPreview(window.lastConfig || state.config);
+    });
 
     // Initial setup
     if (state.customTitle) {
@@ -613,9 +538,22 @@ window.addEventListener('DOMContentLoaded', async () => {
       applyFocusMode(state.config);
     }
     render(state);
+    if (state.attention) stage.getAttention({ ...state.attention, sound: false });
     scheduleLayoutFit();
-    window.addEventListener('resize', scheduleLayoutFit);
-    window.addEventListener('orientationchange', scheduleLayoutFit);
+    const resize = () => {
+      window.DTELayout.setScreenUnits();
+      scheduleLayoutFit();
+    };
+    window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', resize);
+    resize();
+
+    // Keeps a phone or tablet from dimming. Browsers only offer this on secure
+    // or local addresses, so not on a plain network link.
+    const keepAwake = () => navigator.wakeLock?.request('screen').catch(() => {});
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && keepAwake());
+    document.addEventListener('pointerdown', keepAwake);
+    keepAwake();
     if (document.fonts?.ready) {
       document.fonts.ready.then(scheduleLayoutFit).catch(() => {});
     }

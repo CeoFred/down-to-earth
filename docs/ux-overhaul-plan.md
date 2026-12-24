@@ -134,6 +134,16 @@ Three themes (Cinematic, Bold, Minimal), a Preview button, and a reduced-motion 
 - Custom sound upload, volume, repeat count, and a preview that plays the selected sound.
 - Play on: this computer, the projector, or both. Remote browsers need one tap to allow sound.
 
+### Phase 5b: Feedback from testing
+- Restart button on every playlist item.
+- No sound during the start countdown; hide the title, clock and bar while it runs.
+- Much taller progress bar at the top of the slider.
+- More background animations.
+- Between items: drop the display toggles; choose whether the transition screen shows at all.
+- Transition screen: the countdown is the main object, with no length or item count. More styles.
+- Playlist items start with no delay unless one is set on the item.
+- After the last item, controllers return to idle.
+
 ### Phase 6: Connect tab and remote access
 ```
  ┌ Controller ────────────┐   ┌ Projector ─────────────┐
@@ -154,12 +164,13 @@ Three themes (Cinematic, Bold, Minimal), a Preview button, and a reduced-motion 
 - After a correct PIN the device gets a random token, not the PIN, and unlocks itself on refresh.
 - Choose how long: 1 hour, 8 hours, 1 day (default), 7 days, 30 days.
 - Refreshing the PIN, blocking a device or "Sign out all devices" ends it.
+- The app window loads from `127.0.0.1`, so it keeps working when the network changes.
 
 ### Phase 7: Responsive projector
 - One layout engine that sizes every element against the screen box, replacing the fixed `vw` and pixel minimums.
 - Nothing clips with hours, long titles, long notes and the clock all on.
 - Checked at 320×568, 568×320, 768×1024, 1280×720, 1920×1080, 3440×1440 and 1080×1920, including rotation and notched phones.
-- A "keep screen awake" request on phones, where the browser allows it over plain HTTP.
+- A "keep screen awake" request on phones. Browsers only offer this on secure or local addresses, so it works over the public tunnel but not over a plain Wi-Fi link.
 
 ## 4. Testing
 

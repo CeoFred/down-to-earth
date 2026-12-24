@@ -23,6 +23,13 @@
       "preload.js",
       "timer-engine.js",
       "config-store.js",
+      "attention.js",
+      "media-store.js",
+      "network.js",
+      "login-sessions.js",
+      "text-size.js",
+      "projector-layout.js",
+      "alarm-sounds.js",
       "ndi.js",
       "updater.js",
       "update-policy.js",
@@ -34,6 +41,9 @@
       "renderer.js",
       "projector.html",
       "projector.js",
+      "projector-effects.js",
+      "projector-background.js",
+      "transition-themes.css",
       "package.json",
       "!dist/**/*",
       "!controller/controller/node_modules/**/*",
@@ -93,7 +103,7 @@
     "dist:mac-intel": "electron-builder --mac --x64 --publish never",
     "dist:mac-arm": "electron-builder --mac --arm64 --publish never",
     "dist:win": "electron-builder --win --x64 --publish never",
-    "test": "node --test test/updates.test.js test/timer-engine.test.js test/config-store.test.js"
+    "test": "node --test test/updates.test.js test/timer-engine.test.js test/config-store.test.js test/duration.test.js test/attention.test.js test/screen-design.test.js test/connect.test.js test/projector-layout.test.js"
   },
   "devDependencies": {
     "electron": "^39.2.4",
@@ -104,7 +114,6 @@
     "electron-updater": "^6.8.11",
     "express": "^5.2.1",
     "grandi": "^2.0.2",
-    "network-address": "^1.1.2",
     "qrcode": "^1.5.4",
     "socket.io": "^4.8.3"
   }
