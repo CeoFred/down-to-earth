@@ -239,6 +239,26 @@ function getPublicConfig() {
   return { ...config, settings };
 }
 
+/* ---------------- PIN ATTEMPT LIMIT ---------------- */
+// A 4-digit PIN is guessable without a cap. The overall cap covers guessers who
+// switch addresses. Public tunnel visitors may all share one local address.
+const PIN_ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
+const MAX_PIN_FAILURES_PER_IP = 5;
+const MAX_PIN_FAILURES_TOTAL = 20;
+let pinFailures = []; // { ip, at }
+
+function getPinLockoutMs(ip) {
+  const now = Date.now();
+  pinFailures = pinFailures.filter(failure => now - failure.at < PIN_ATTEMPT_WINDOW_MS);
+  const fromIp = pinFailures.filter(failure => failure.ip === ip);
+
+  let blockingFailure = null;
+  if (fromIp.length >= MAX_PIN_FAILURES_PER_IP) blockingFailure = fromIp[0];
+  else if (pinFailures.length >= MAX_PIN_FAILURES_TOTAL) blockingFailure = pinFailures[0];
+
+  return blockingFailure ? blockingFailure.at + PIN_ATTEMPT_WINDOW_MS - now : 0;
+}
+
 /* ---------------- SERVER SETUP ---------------- */
 const preferredPort = 8321;
 const localIp = getLocalIpAddress();
@@ -390,7 +410,13 @@ io.on('connection', (socket) => {
       ? config.settings.requirePinController
       : config.settings.requirePinProjector;
 
-    const isSuccess = !pinRequired || (pin === config.settings.securityPin);
+    const ip = socket.handshake.address;
+    const lockoutMs = pinRequired ? getPinLockoutMs(ip) : 0;
+    const isSuccess = !lockoutMs && (!pinRequired || pin === config.settings.securityPin);
+    if (pinRequired && !lockoutMs && !isSuccess && pin) {
+      pinFailures.push({ ip, at: Date.now() });
+    }
+
     if (isSuccess) {
       socket.data.role = role;
       socket.emit('registered', { success: true });
@@ -402,7 +428,11 @@ io.on('connection', (socket) => {
         socket.leave(CONTROLLER_ROOM);
       }
     } else {
-      socket.emit('registered', { success: false, error: 'Invalid PIN' });
+      const minutes = Math.ceil(lockoutMs / 60000);
+      const error = lockoutMs
+        ? `Too many wrong PIN attempts. Try again in ${minutes} min.`
+        : 'Invalid PIN';
+      socket.emit('registered', { success: false, error });
     }
 
     // 4. Update Auth Status for Monitor
@@ -939,6 +969,7 @@ function announcePlaylistItem(index) {
 function refreshSecurityPin() {
   const newPin = Math.floor(1000 + Math.random() * 9000).toString();
   config.settings.securityPin = newPin;
+  pinFailures = [];
   saveConfig();
 
   io.sockets.sockets.forEach((socket) => {
