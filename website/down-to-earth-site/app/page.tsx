@@ -19,7 +19,7 @@ import Link from "next/link"
 
 import { SiteFooter, SiteHeader } from "@/components/site-chrome"
 import { Button } from "@/components/ui/button"
-import { downloads, nextVersion, version } from "@/lib/release"
+import { downloads, version } from "@/lib/release"
 
 const screenshots = {
   controller: {
@@ -34,67 +34,66 @@ const screenshots = {
   },
 }
 
-// `next` marks what is in the source but not yet in a published download.
-const featureGroups: { title: string; icon: typeof AppleLogo; items: { text: string; next?: boolean }[] }[] = [
+const featureGroups: { title: string; icon: typeof AppleLogo; items: string[] }[] = [
   {
     title: "Timer",
     icon: ClockCountdown,
     items: [
-      { text: "Start, pause, resume, reset and drag through time" },
-      { text: "Quick presets and your own saved ones" },
-      { text: "Overtime counting once time is up" },
-      { text: "Hours, and a delayed start", next: true },
+      "Start, pause, resume, reset and drag through time",
+      "Quick presets and your own saved ones",
+      "Overtime counting once time is up",
+      "Hours, and a delayed start",
     ],
   },
   {
     title: "Playlist",
     icon: Broadcast,
     items: [
-      { text: "A rundown of named items with their own times and notes" },
-      { text: "Auto-advance, or move on by hand" },
-      { text: "Paste a whole list, drag to reorder, duplicate", next: true },
-      { text: "Transition screens and closing messages between items", next: true },
+      "A rundown of named items with their own times and notes",
+      "Auto-advance, or move on by hand",
+      "Paste a whole list, drag to reorder, duplicate",
+      "Transition screens and closing messages between items",
     ],
   },
   {
     title: "Event countdown",
     icon: CalendarDots,
     items: [
-      { text: "Count down to a date and time, such as New Year", next: true },
-      { text: "Its own screen, separate from the main timer", next: true },
-      { text: "Words above or below the numbers", next: true },
-      { text: "Text, a picture or a video when it reaches zero", next: true },
+      "Count down to a date and time, such as New Year",
+      "Its own screen, separate from the main timer",
+      "Words above or below the numbers",
+      "Text, a picture or a video when it reaches zero",
     ],
   },
   {
     title: "Messages and cues",
     icon: BellRinging,
     items: [
-      { text: "Live notes and a library of reusable stage messages" },
-      { text: "Yellow and red warnings, flashing, milestones" },
-      { text: "Alarm sound and spoken announcements" },
-      { text: "Attention effects, more alarm sounds and your own", next: true },
+      "Live notes and a library of reusable stage messages",
+      "Yellow and red warnings, flashing, milestones",
+      "Alarm sound and spoken announcements",
+      "Attention effects, more alarm sounds and your own",
     ],
   },
   {
     title: "Appearance and displays",
     icon: MonitorPlay,
     items: [
-      { text: "Size, colour and font for timer, title, notes and clock" },
-      { text: "Show or hide each part, or focus on one" },
-      { text: "Backgrounds with gradients and pictures", next: true },
-      { text: "Text that fits any screen size", next: true },
+      "Size, colour and font for timer, title, notes and clock",
+      "Show or hide each part, or focus on one",
+      "Backgrounds with gradients and pictures",
+      "Text that fits any screen size",
     ],
   },
   {
     title: "Remote and streaming",
     icon: GlobeHemisphereWest,
     items: [
-      { text: "Control from a phone, tablet or browser, with a PIN" },
-      { text: "Projector view in a browser, device blocking, public tunnel" },
-      { text: "QR codes to connect, and remembered sign-in", next: true },
-      { text: "NDI® output for vision mixers and streaming software", next: true },
-      { text: "Update notices inside the app", next: true },
+      "Control from a phone, tablet or browser, with a PIN",
+      "Projector view in a browser, device blocking, public tunnel",
+      "QR codes to connect, and remembered sign-in",
+      "NDI® output for vision mixers and streaming software",
+      "Update notices inside the app",
     ],
   },
 ]
@@ -121,7 +120,6 @@ const workflow = [
 const specs = [
   ["Platforms", "macOS universal (Apple Silicon and Intel), Windows x64"],
   ["Current version", version],
-  ["Next version", `${nextVersion}, not released yet`],
   ["Display modes", "Countdown, overtime, clock, title, notes, progress bar, focus mode"],
   ["Remote access", "Local network controller, optional tunnel, PIN protection, device blocking"],
   ["Best fit", "Church services, conferences, rehearsals, live rooms, streaming teams, event production"],
@@ -141,11 +139,7 @@ const faqs = [
   {
     question: "What should Mac users download?",
     answer:
-      "The universal build. It runs on both Apple Silicon and Intel Macs. Unzip it and open the app.",
-  },
-  {
-    question: "Why are some features marked as coming soon?",
-    answer: `They are finished in the source code but not in the ${version} download. They arrive with ${nextVersion}.`,
+      "The universal build. It runs on both Apple Silicon and Intel Macs. Open the disk image and drag the app to Applications.",
   },
   {
     question: "Is this build signed?",
@@ -153,14 +147,6 @@ const faqs = [
       "Not yet, so your computer may warn you. On Windows choose More info, then Run anyway. On macOS allow it under System Settings, Privacy & Security.",
   },
 ]
-
-function Soon() {
-  return (
-    <span className="inline-block rounded border border-[#8b6b2f]/40 px-1.5 text-[11px] leading-5 font-medium whitespace-nowrap text-[#8b6b2f]">
-      Coming in {nextVersion}
-    </span>
-  )
-}
 
 function PlatformDownload({
   icon: Icon,
@@ -348,9 +334,6 @@ export default function Page() {
               Everything the room needs, visible when it matters.
             </h2>
           </div>
-          <p className="mt-4 max-w-2xl text-sm leading-7 text-muted-foreground">
-            Features marked <Soon /> are not in the {version} download yet.
-          </p>
           <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {featureGroups.map((group) => (
               <article key={group.title} className="rounded-lg border bg-card p-5 shadow-sm">
@@ -358,9 +341,7 @@ export default function Page() {
                 <h3 className="mt-5 text-lg font-semibold">{group.title}</h3>
                 <ul className="mt-3 grid gap-2 text-sm leading-6 text-muted-foreground">
                   {group.items.map((item) => (
-                    <li key={item.text}>
-                      {item.text} {item.next && <Soon />}
-                    </li>
+                    <li key={item}>{item}</li>
                   ))}
                 </ul>
               </article>

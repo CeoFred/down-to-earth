@@ -1,5 +1,5 @@
 import { SiteFooter, SiteHeader } from "@/components/site-chrome"
-import { nextVersion, version } from "@/lib/release"
+import { version } from "@/lib/release"
 
 export const metadata = {
   title: "How to use Down to Earth",
@@ -10,8 +10,6 @@ export const metadata = {
 type Guide = {
   id: string
   title: string
-  // The whole guide needs the version that is not released yet.
-  next?: boolean
   intro: string
   steps: string[]
   tips?: string[]
@@ -24,7 +22,7 @@ const guides: Guide[] = [
     intro: "Down to Earth runs on the computer that drives the room display.",
     steps: [
       "Download the build for your computer from the Downloads section.",
-      "On a Mac, unzip the file and open Down to Earth. On Windows, run the installer.",
+      "On a Mac, open the disk image and drag Down to Earth to Applications. On Windows, run the installer.",
       "If macOS blocks the app, open System Settings, Privacy & Security, and choose Open Anyway. If Windows SmartScreen warns you, choose More info, then Run anyway.",
     ],
   },
@@ -70,7 +68,7 @@ const guides: Guide[] = [
     ],
     tips: [
       "Turn on Auto-advance playlist on Settings to move on without pressing anything.",
-      `From ${nextVersion} you can paste a whole list, one item per line, and choose what the audience sees between items.`,
+      "You can paste a whole list, one item per line, and choose what the audience sees between items.",
     ],
   },
   {
@@ -110,13 +108,11 @@ const guides: Guide[] = [
       "Require PIN for controllers and for projectors can each be turned on or off.",
       "Remote Devices lists who is connected, and lets you block anyone.",
       "Go Global makes a public link for people outside your network. Anyone with the link and the PIN can reach it, so turn it off when you are done.",
-      `In ${version}, the links are on the Output tab and there are no QR codes.`,
     ],
   },
   {
     id: "event-countdown",
     title: "Count down to a date",
-    next: true,
     intro: "For Christmas, New Year or any set moment. It runs on its own, beside the main timer.",
     steps: [
       "Open the Countdown tab and press Add.",
@@ -135,7 +131,6 @@ const guides: Guide[] = [
   {
     id: "ndi",
     title: "Send to a vision mixer or stream with NDI®",
-    next: true,
     intro: "Picks up the picture over the network, with no capture card.",
     steps: [
       "Put the receiving computer on the same network.",
@@ -155,8 +150,7 @@ export default function HowToPage() {
         <div className="max-w-2xl">
           <h1 className="text-4xl font-semibold tracking-tight">How to use Down to Earth</h1>
           <p className="mt-4 text-sm leading-7 text-muted-foreground">
-            These guides describe version {nextVersion}. The current download is {version}, so some tabs and buttons differ,
-            and guides marked “Coming in {nextVersion}” do not apply to it yet.
+            These guides describe version {version}.
           </p>
         </div>
 
@@ -178,11 +172,6 @@ export default function HowToPage() {
               <section key={guide.id} id={guide.id} className="scroll-mt-20 rounded-lg border bg-card p-5 sm:p-6">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-2xl font-semibold tracking-tight">{guide.title}</h2>
-                  {guide.next && (
-                    <span className="rounded border border-[#8b6b2f]/40 px-2 text-xs leading-6 font-medium text-[#8b6b2f]">
-                      Coming in {nextVersion}
-                    </span>
-                  )}
                 </div>
                 <p className="mt-2 text-sm leading-6 text-muted-foreground">{guide.intro}</p>
                 <ol className="mt-4 grid list-decimal gap-2 pl-5 text-sm leading-6">
