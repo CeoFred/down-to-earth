@@ -49,6 +49,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       submitPin: (pin) => socket.emit('register', { pin, clientType: 'projector', deviceId: getDeviceId(), userAgent: navigator.userAgent }),
       onAuth: (cb) => socket.on('registered', (res) => cb(res.success)),
       onFlash: (cb) => socket.on('timer:flash', cb),
+      onFinished: (cb) => socket.on('timer:finished', cb),
       onPreviewTransition: (cb) => socket.on('timer:previewTransition', cb)
     };
 
@@ -130,6 +131,17 @@ window.addEventListener('DOMContentLoaded', async () => {
         if (element.textContent.trim()) fitTextToBox(element, { parent: element, minPx });
       },
     });
+
+    const backdrop = createBackdrop();
+    // The projector window is a local file, so uploads come from the host's address.
+    const mediaBase = () =>
+      location.protocol === 'file:' ? new URL((window.lastConfig || state.config).localUrl).origin : '';
+
+    // Sounds on this screen, when the alarm is set to play here.
+    const soundButton = document.getElementById('enable-sound');
+    const playsHere = () => ['projector', 'both'].includes((window.lastConfig || state.config)?.settings?.alarm?.output);
+    const offerSound = () => { soundButton.hidden = !(playsHere() && window.DTESounds.isBlocked()); };
+    soundButton.onclick = () => window.DTESounds.unlock().then(offerSound);
 
     function playBeep(freq = 880, duration = 0.15) {
       try {
@@ -242,6 +254,8 @@ window.addEventListener('DOMContentLoaded', async () => {
 
       const container = document.querySelector('.progress-container');
       const timerStack = document.querySelector('.timer-stack');
+
+      if (!isOvertime || !isRunning) window.DTESounds.stop();
 
       // A real transition or countdown always replaces a preview.
       if (isRunning && stage.isPreviewing() && (transition || isStarting)) stage.stopPreview();
@@ -494,21 +508,24 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (settings.appearance) {
         const app = settings.appearance;
         const root = document.documentElement;
-        root.style.setProperty('--timer-size', app.timerSize);
+        const size = (key) => window.DTETextSize.sizeToCss(key, app[key]);
+        backdrop.apply(app.background, mediaBase());
+        root.style.setProperty('--timer-size', size('timerSize'));
         root.style.setProperty('--timer-color', app.timerColor);
         root.style.setProperty('--timer-font', resolveFontStack(app.timerFont));
-        root.style.setProperty('--title-size', app.titleSize);
+        root.style.setProperty('--title-size', size('titleSize'));
         root.style.setProperty('--title-color', app.titleColor);
         root.style.setProperty('--title-font', resolveFontStack(app.titleFont, 'Outfit'));
-        root.style.setProperty('--notes-size', app.notesSize);
+        root.style.setProperty('--notes-size', size('notesSize'));
         root.style.setProperty('--notes-color', app.notesColor);
         root.style.setProperty('--notes-font', resolveFontStack(app.notesFont, 'Outfit'));
         root.style.setProperty('--bar-color', app.barColor);
-        root.style.setProperty('--bar-height', app.barHeight);
-        root.style.setProperty('--clock-size', app.clockSize || '17vh');
+        root.style.setProperty('--bar-height', size('barHeight'));
+        root.style.setProperty('--clock-size', size('clockSize') || '17vh');
         root.style.setProperty('--clock-color', app.clockColor || 'rgba(255,255,255,0.83)');
       }
       
+      offerSound();
       const nStr = window.currentNotes || state.customNotes || "";
       updateNotes(nStr);
       if (window.lastState) render(window.lastState);
@@ -573,6 +590,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     window.timerAPI.onNotes(({ notes }) => {
       window.currentNotes = notes;
       updateNotes(notes);
+    });
+
+    window.timerAPI.onFinished?.(() => {
+      if (!playsHere()) return;
+      const { alarmSound, alarm } = (window.lastConfig || state.config).settings;
+      window.DTESounds.play(alarmSound, { ...alarm, mediaBase: mediaBase() });
+      offerSound();
     });
 
     window.timerAPI.onFlash?.((options) => stage.getAttention(options));

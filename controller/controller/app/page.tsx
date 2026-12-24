@@ -54,33 +54,38 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { AlarmSettings } from "@/components/alarm-settings"
 import { Attention, defaultAttention, type AttentionFavorite, type AttentionOptions } from "@/components/attention"
+import { BackgroundSettings, defaultBackground, type Background } from "@/components/background-settings"
 import { CommitInput } from "@/components/commit-input"
 import { DelayPicker } from "@/components/delay-picker"
 import { DurationInput } from "@/components/duration-input"
+import { TextSize, type Size } from "@/components/text-size"
 import { Playlist, type PlaylistItem } from "@/components/playlist"
 import { defaultShow, ShowSettings, type Show } from "@/components/show-settings"
 import { Toaster, useToastState } from "@/components/toaster"
 import { UpdateBanner, UpdateCard } from "@/components/updates"
-import { playAlarm, stopAlarm, unlockAudio } from "@/lib/alarm"
+import { defaultAlarm, playAlarm, stopAlarm, unlockAudio, type AlarmSettings as Alarm } from "@/lib/alarm"
+import type { MediaApi } from "@/lib/media"
 import { copyToClipboard } from "@/lib/clipboard"
 import { describeDuration, formatTime, joinDuration, parseDuration, splitDuration } from "@/lib/duration"
 import { confirmSave, notify, setToastPrefs, type ToastPosition, type ToastSize } from "@/lib/notify"
 
 type Appearance = {
-  timerSize: string
+  timerSize: Size
   timerColor: string
   timerFont: string
-  titleSize: string
+  titleSize: Size
   titleColor: string
   titleFont?: string
-  notesSize: string
+  notesSize: Size
   notesColor: string
   notesFont?: string
-  clockSize: string
+  clockSize: Size
   clockColor: string
   barColor: string
-  barHeight: string
+  barHeight: Size
+  background?: Background
 }
 
 type Visibility = {
@@ -150,6 +155,7 @@ type AppConfig = {
     attentionFavorites?: AttentionFavorite[]
     ttsEnabled: boolean
     alarmSound: string
+    alarm?: Alarm
     readPlaylistTitle: boolean
     ndiEnabled?: boolean
     appearance: Appearance
@@ -206,7 +212,7 @@ type NdiStatus = {
   error: string | null
 }
 
-type TimerApi = {
+type TimerApi = MediaApi & {
   isRemote?: boolean
   start: (data: unknown) => unknown
   pause: () => unknown
@@ -266,19 +272,20 @@ type SocketLike = {
 }
 
 const defaultAppearance: Appearance = {
-  timerSize: "24vw",
+  timerSize: 50,
   timerColor: "#ffffff",
   timerFont: "Outfit",
-  titleSize: "6vh",
+  titleSize: 50,
   titleColor: "#ffffff",
   titleFont: "Outfit",
-  notesSize: "4.5vh",
+  notesSize: 50,
   notesColor: "#ffffff",
   notesFont: "Outfit",
-  clockSize: "17vh",
+  clockSize: 50,
   clockColor: "#f2f2f2",
   barColor: "#3b82f6",
-  barHeight: "12px",
+  barHeight: 50,
+  background: defaultBackground,
 }
 
 const defaultVisibility: Visibility = {
@@ -405,13 +412,6 @@ function displayOptionLabel(display: ProjectorDisplay, index: number, currentDis
   return [label, resolution, meta.join(" - ")].filter(Boolean).join(" - ")
 }
 
-function normalizeCssLength(value: string, fallback: string, defaultUnit: string) {
-  const raw = String(value || "").trim()
-  if (!raw) return fallback
-  if (/^-?\d+(\.\d+)?$/.test(raw)) return `${raw}${defaultUnit}`
-  return raw
-}
-
 function createRemoteTimerApi(): TimerApi | undefined {
   if (!window.io) return undefined
 
@@ -489,6 +489,9 @@ function createRemoteTimerApi(): TimerApi | undefined {
     skipTransition: () => socket.emit("timer:skipTransition"),
     toggleHold: () => socket.emit("timer:toggleHold"),
     previewTransition: () => socket.emit("timer:previewTransition"),
+    mediaToken: () => request("timer:mediaToken", null),
+    listMedia: () => request("timer:listMedia", null),
+    deleteMedia: (name) => request("timer:deleteMedia", name),
     savePreset: (preset) => request("timer:savePreset", preset),
     deletePreset: (id) => request("timer:deletePreset", id),
     setTitle: (title) => socket.emit("timer:setTitle", title),
@@ -649,7 +652,8 @@ export default function Page() {
 
   const followTimer = useCallback(
     (next: TimerState) => {
-      if (!next.isRunning) stopAlarm()
+      // A new item starting silences the last one's alarm.
+      if (!next.isRunning || (!next.isOvertime && !next.isStarting)) stopAlarm()
       if (!next.isRunning || next.isOvertime || next.isStarting) {
         lastMilestoneRef.current = null
         return
@@ -715,7 +719,8 @@ export default function Page() {
       bridge.onSpeak?.(speak)
       bridge.onNdiStatus?.(setNdiStatus)
       bridge.onFinished?.(() => {
-        if (!mutedRef.current) playAlarm(configRef.current.settings.alarmSound)
+        const { alarmSound, alarm = defaultAlarm } = configRef.current.settings
+        if (!mutedRef.current && alarm.output !== "projector") playAlarm(alarmSound, alarm)
         speak("Time is up")
       })
       bridge.getState().then((nextState) => {
@@ -841,25 +846,12 @@ export default function Page() {
     changeSettings({ visibility: next }, "Screen")
   }
 
-  // Sizes that are still half typed keep their last good value.
-  const cleanAppearance = (draft: Appearance): Appearance => {
-    const saved = { ...defaultAppearance, ...configRef.current.settings.appearance }
-    const size = (key: "timerSize" | "titleSize" | "notesSize" | "clockSize" | "barHeight", unit: string) => {
-      const length = normalizeCssLength(draft[key], saved[key], unit)
-      return /^\d+(\.\d+)?(vh|vw|px|em|rem|%)$/.test(length) ? length : saved[key]
-    }
-    return {
-      ...draft,
-      timerSize: size("timerSize", "vw"),
-      titleSize: size("titleSize", "vh"),
-      notesSize: size("notesSize", "vh"),
-      clockSize: size("clockSize", "vh"),
-      barHeight: size("barHeight", "px"),
-      timerFont: normalizeFontValue(draft.timerFont),
-      titleFont: normalizeFontValue(draft.titleFont),
-      notesFont: normalizeFontValue(draft.notesFont),
-    }
-  }
+  const cleanAppearance = (draft: Appearance): Appearance => ({
+    ...draft,
+    timerFont: normalizeFontValue(draft.timerFont),
+    titleFont: normalizeFontValue(draft.titleFont),
+    notesFont: normalizeFontValue(draft.notesFont),
+  })
 
   // Applies as you go: at most one save every 100ms while dragging a color.
   const updateAppearance = (patch: Partial<Appearance>) => {
@@ -1389,15 +1381,18 @@ export default function Page() {
 
           <TabsContent value="appearance">
             <div className="grid gap-4 lg:grid-cols-3">
+              <BackgroundSettings
+                api={api ?? undefined}
+                value={{ ...defaultBackground, ...appearance.background }}
+                onChange={(patch) => updateAppearance({ background: { ...defaultBackground, ...appearanceRef.current.background, ...patch } })}
+              />
               <Card>
                 <CardHeader>
                   <CardTitle>Countdown</CardTitle>
                   <CardDescription>Primary timer typography and color.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3">
-                  <Field label="Timer size">
-                    <Input value={appearance.timerSize} onChange={(event) => updateAppearance({ timerSize: event.target.value })} />
-                  </Field>
+                  <TextSize label="Timer size" value={appearance.timerSize} onChange={(timerSize) => updateAppearance({ timerSize })} />
                   <Field label="Timer color">
                     <Input type="color" value={toHexColor(appearance.timerColor)} onChange={(event) => updateAppearance({ timerColor: event.target.value })} />
                   </Field>
@@ -1421,12 +1416,10 @@ export default function Page() {
               <Card>
                 <CardHeader>
                   <CardTitle>Title & Notes</CardTitle>
-                  <CardDescription>Stage text sizing now accepts plain numbers too.</CardDescription>
+                  <CardDescription>Size, color and font.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3">
-                  <Field label="Title size">
-                    <Input value={appearance.titleSize} onChange={(event) => updateAppearance({ titleSize: event.target.value })} />
-                  </Field>
+                  <TextSize label="Title size" value={appearance.titleSize} onChange={(titleSize) => updateAppearance({ titleSize })} />
                   <Field label="Title color">
                     <Input type="color" value={toHexColor(appearance.titleColor)} onChange={(event) => updateAppearance({ titleColor: event.target.value })} />
                   </Field>
@@ -1445,9 +1438,7 @@ export default function Page() {
                     </Select>
                   </Field>
                   <Separator />
-                  <Field label="Notes size">
-                    <Input value={appearance.notesSize} onChange={(event) => updateAppearance({ notesSize: event.target.value })} />
-                  </Field>
+                  <TextSize label="Notes size" value={appearance.notesSize} onChange={(notesSize) => updateAppearance({ notesSize })} />
                   <Field label="Notes color">
                     <Input type="color" value={toHexColor(appearance.notesColor)} onChange={(event) => updateAppearance({ notesColor: event.target.value })} />
                   </Field>
@@ -1474,16 +1465,12 @@ export default function Page() {
                   <CardDescription>Independent clock size and progress styling.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3">
-                  <Field label="Clock size">
-                    <Input value={appearance.clockSize} onChange={(event) => updateAppearance({ clockSize: event.target.value })} />
-                  </Field>
+                  <TextSize label="Clock size" value={appearance.clockSize} onChange={(clockSize) => updateAppearance({ clockSize })} />
                   <Field label="Clock color">
                     <Input type="color" value={toHexColor(appearance.clockColor)} onChange={(event) => updateAppearance({ clockColor: event.target.value })} />
                   </Field>
                   <Separator />
-                  <Field label="Bar height">
-                    <Input value={appearance.barHeight} onChange={(event) => updateAppearance({ barHeight: event.target.value })} />
-                  </Field>
+                  <TextSize label="Bar height" value={appearance.barHeight} onChange={(barHeight) => updateAppearance({ barHeight })} allowAuto={false} />
                   <Field label="Bar color">
                     <Input type="color" value={toHexColor(appearance.barColor)} onChange={(event) => updateAppearance({ barColor: event.target.value })} />
                   </Field>
@@ -1723,19 +1710,13 @@ export default function Page() {
                   checked={config.settings.startBeep !== false}
                   onCheckedChange={(checked) => changeSettings({ startBeep: checked })}
                 />
-                <Field label="Alarm sound">
-                  <Select value={config.settings.alarmSound} onValueChange={(value) => changeSettings({ alarmSound: value })}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="pulse">Pulse</SelectItem>
-                      <SelectItem value="chime">Chime</SelectItem>
-                      <SelectItem value="gong">Gong</SelectItem>
-                      <SelectItem value="none">None</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
+                <AlarmSettings
+                  api={api ?? undefined}
+                  sound={config.settings.alarmSound}
+                  alarm={{ ...defaultAlarm, ...config.settings.alarm }}
+                  onSound={(alarmSound) => changeSettings({ alarmSound }, "Alarm")}
+                  onChange={(patch) => changeSettings({ alarm: { ...defaultAlarm, ...config.settings.alarm, ...patch } }, "Alarm")}
+                />
                 <Field label="Milestones">
                   <CommitInput
                     value={(config.settings.milestones || []).map(formatMilestone).join(", ")}
@@ -1743,24 +1724,10 @@ export default function Page() {
                     placeholder="1h, 10m, 5m, 60s, 30s"
                   />
                 </Field>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button
-                    variant={muted ? "outline" : "secondary"}
-                    onClick={() => setMuted((current) => !current)}
-                  >
-                    {muted ? <SpeakerSlash /> : <SpeakerHigh />}
-                    {muted ? "Muted" : "Audio On"}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      if (!muted) playAlarm(config.settings.alarmSound)
-                    }}
-                  >
-                    <BellRinging />
-                    Test
-                  </Button>
-                </div>
+                <Button variant={muted ? "outline" : "secondary"} onClick={() => setMuted((current) => !current)}>
+                  {muted ? <SpeakerSlash /> : <SpeakerHigh />}
+                  {muted ? "This device is muted" : "Sound on this device"}
+                </Button>
                 </CardContent>
               </Card>
 

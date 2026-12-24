@@ -1,0 +1,127 @@
+// What sits behind the timer: a colour, gradient, picture, video or animation.
+
+function createBackdrop() {
+  const backdrop = document.getElementById('backdrop');
+  const dim = document.getElementById('backdrop-dim');
+  let key = '';
+  let frame = null;
+  let canvas = null;
+
+  function stopAnimation() {
+    cancelAnimationFrame(frame);
+    frame = null;
+    canvas = null;
+  }
+
+  const seed = (count) => Array.from({ length: count }, () => ({ x: Math.random(), y: Math.random(), z: 0.2 + Math.random() * 0.8 }));
+
+  const scenes = {
+    aurora(draw, width, height, time) {
+      ['#22d3ee', '#4ade80', '#a78bfa'].forEach((color, at) => {
+        const x = width * (0.5 + 0.35 * Math.sin(time / (7 + at * 2) + at * 2));
+        const y = height * (0.3 + 0.15 * Math.cos(time / (5 + at) + at));
+        const glow = draw.createRadialGradient(x, y, 0, x, y, width * 0.45);
+        glow.addColorStop(0, `${color}55`);
+        glow.addColorStop(1, `${color}00`);
+        draw.fillStyle = glow;
+        draw.fillRect(0, 0, width, height);
+      });
+    },
+    particles(draw, width, height, time, dots) {
+      draw.fillStyle = '#93c5fd';
+      dots.forEach(({ x, y, z }) => {
+        draw.globalAlpha = z * 0.8;
+        draw.beginPath();
+        draw.arc(((x + Math.sin(time / 9 + y * 9) * 0.03 + 1) % 1) * width, ((y - time * z * 0.02 + 1000) % 1) * height, z * height * 0.006, 0, Math.PI * 2);
+        draw.fill();
+      });
+      draw.globalAlpha = 1;
+    },
+    waves(draw, width, height, time) {
+      ['#1d4ed833', '#2563eb33', '#38bdf833'].forEach((color, at) => {
+        draw.fillStyle = color;
+        draw.beginPath();
+        draw.moveTo(0, height);
+        for (let x = 0; x <= width + 20; x += 20) {
+          draw.lineTo(x, height * (0.65 + at * 0.08) + Math.sin(x / (width / 9) + time * (0.6 + at * 0.25) + at) * height * 0.05);
+        }
+        draw.lineTo(width, height);
+        draw.fill();
+      });
+    },
+    starfield(draw, width, height, time, dots) {
+      draw.fillStyle = '#fff';
+      dots.forEach(({ x, y, z }) => {
+        const depth = (z - time * 0.04 + 1000) % 1;
+        const scale = 0.15 / (depth + 0.05);
+        draw.globalAlpha = 1 - depth;
+        draw.fillRect(width / 2 + (x - 0.5) * width * scale, height / 2 + (y - 0.5) * height * scale, 2 + (1 - depth) * 2, 2 + (1 - depth) * 2);
+      });
+      draw.globalAlpha = 1;
+    },
+    bokeh(draw, width, height, time, dots) {
+      dots.slice(0, 24).forEach(({ x, y, z }, at) => {
+        draw.fillStyle = ['#f472b622', '#60a5fa22', '#fbbf2422'][at % 3];
+        draw.beginPath();
+        draw.arc((x + Math.sin(time / 11 + at) * 0.05) * width, (y + Math.cos(time / 13 + at) * 0.05) * height, z * height * 0.13, 0, Math.PI * 2);
+        draw.fill();
+      });
+    },
+  };
+
+  function animate(name) {
+    canvas = document.createElement('canvas');
+    backdrop.appendChild(canvas);
+    const draw = canvas.getContext('2d');
+    const scene = scenes[name] || scenes.aurora;
+    const dots = seed(140);
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let last = -1000;
+    const step = (now) => {
+      // Around 30 frames a second is plenty, and easier on the host.
+      if (now - last >= 32) {
+        last = now;
+        const width = Math.round(backdrop.clientWidth / 2);
+        const height = Math.round(backdrop.clientHeight / 2);
+        if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+        draw.clearRect(0, 0, width, height);
+        scene(draw, width, height, now / 1000, dots);
+      }
+      if (!still) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+  }
+
+  function apply(background = {}, mediaBase = '') {
+    const { type = 'color', color = '#000000', color2 = '#1e3a8a', angle = 160, file = '', animation = 'aurora' } = background;
+    dim.style.opacity = Math.min(90, Math.max(0, background.dim || 0)) / 100;
+    const blur = Math.min(40, Math.max(0, background.blur || 0));
+    backdrop.style.filter = blur ? `blur(${blur / 10}vmin)` : '';
+    // Grow past the edges so blurring does not fade them.
+    backdrop.style.inset = blur ? `-${blur / 5}vmin` : '0';
+
+    const next = JSON.stringify([type, color, color2, angle, file, animation, mediaBase]);
+    if (next === key) return;
+    key = next;
+    stopAnimation();
+    backdrop.replaceChildren();
+    backdrop.style.background = type === 'gradient' ? `linear-gradient(${angle}deg, ${color}, ${color2})` : color;
+
+    const url = file ? `${mediaBase}/media/${encodeURIComponent(file)}` : '';
+    if (type === 'image' && url) {
+      const image = document.createElement('img');
+      image.src = url;
+      image.alt = '';
+      backdrop.appendChild(image);
+    } else if (type === 'video' && url) {
+      const video = document.createElement('video');
+      Object.assign(video, { src: url, muted: true, loop: true, autoplay: true, playsInline: true });
+      backdrop.appendChild(video);
+      video.play().catch(() => {});
+    } else if (type === 'animation') {
+      animate(animation);
+    }
+  }
+
+  return { apply };
+}

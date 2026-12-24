@@ -52,7 +52,27 @@
         cursor: default;
       }
 
-      /* Animated Background Layer */
+      /* The root keeps the black base, so layers behind the page stay visible. */
+      body { background: transparent; }
+
+      #backdrop, #backdrop-dim { position: fixed; inset: 0; pointer-events: none; }
+      #backdrop { z-index: -3; }
+      #backdrop-dim { z-index: -2; background: #000; opacity: 0; }
+      #backdrop > * { width: 100%; height: 100%; object-fit: cover; display: block; }
+      #enable-sound {
+        position: fixed;
+        right: 2vw;
+        bottom: 5vh;
+        z-index: 4000;
+        padding: 1.5vh 2vw;
+        border: 0;
+        border-radius: 100px;
+        background: #3b82f6;
+        color: #fff;
+        font: 700 2.5vh system-ui, sans-serif;
+      }
+
+      /* Warning and overtime tints, over whatever the background is */
       #bg-layer {
         position: fixed;
         top: 0;
@@ -60,17 +80,16 @@
         width: 100%;
         height: 100%;
         z-index: -1;
-        background: radial-gradient(circle at center, #1e3a8a 0%, #000 70%);
         opacity: 0.6;
         transition: background 1s ease;
       }
 
       #bg-layer.urgency {
-        background: radial-gradient(circle at center, #7f1d1d 0%, #000 70%);
+        background: radial-gradient(circle at center, #7f1d1d 0%, transparent 70%);
       }
 
       #bg-layer.overtime {
-        background: radial-gradient(circle at center, #991b1b 0%, #310000 70%);
+        background: radial-gradient(circle at center, #991b1b 0%, #31000099 70%);
         animation: bg-pulse 2s infinite alternate;
       }
 
@@ -141,7 +160,7 @@
       }
 
       body.has-notes #time {
-        font-size: 14vw; /* Shrunk but visible */
+        font-size: min(var(--timer-size), 14vw); /* Shrunk but visible */
       }
 
       body.has-notes #title {
@@ -531,7 +550,10 @@
     </style>
   </head>
   <body>
+    <div id="backdrop"></div>
+    <div id="backdrop-dim"></div>
     <div id="bg-layer"></div>
+    <button id="enable-sound" type="button" hidden>Tap to allow sound</button>
 
     <div id="rundown" hidden>
       <span id="rundown-count"></span>
@@ -577,6 +599,9 @@
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
+    <script src="text-size.js"></script>
+    <script src="alarm-sounds.js"></script>
+    <script src="projector-background.js"></script>
     <script src="projector-effects.js"></script>
     <script src="projector.js"></script>
 

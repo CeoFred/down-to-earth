@@ -4,8 +4,9 @@
  */
 const fs = require('fs');
 const { randomUUID } = require('crypto');
+const { SIZES, cssToSize } = require('./text-size');
 
-const CONFIG_VERSION = 2;
+const CONFIG_VERSION = 3;
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -36,6 +37,17 @@ function migrateFontToOutfit(settings) {
   }
   if (!appearance.notesFont || legacySansFonts.has(appearance.notesFont)) {
     appearance.notesFont = 'Outfit';
+  }
+}
+
+// Sizes used to be typed as CSS; now they are slider positions.
+function migrateTextSizes(settings) {
+  const appearance = settings?.appearance;
+  if (!appearance) return;
+  for (const key of Object.keys(SIZES)) {
+    if (typeof appearance[key] === 'string' && appearance[key] !== 'auto') {
+      appearance[key] = cssToSize(key, appearance[key]);
+    }
   }
 }
 
@@ -79,6 +91,7 @@ function loadConfigFile(configPath, defaults, logger = console) {
 
   config.settings = mergeConfigDefaults(defaults.settings, loaded.settings || {});
   migrateFontToOutfit(config.settings);
+  migrateTextSizes(config.settings);
   config.customPresets = loaded.customPresets || [];
 
   // Playlists used to live at the top level.

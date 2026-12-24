@@ -58,3 +58,10 @@ test('playlist items get unique ids and keep the ones they have', () => {
   assert.notStrictEqual(copy.id, 'x');
   assert.ok(fresh.id);
 });
+
+test('typed text sizes become slider positions', () => {
+  const { file } = tempConfig(JSON.stringify({ settings: { appearance: { titleSize: '6vh', barHeight: '12px' } } }));
+  const { appearance } = loadConfigFile(file, DEFAULTS).settings;
+  assert.strictEqual(appearance.titleSize, 50);
+  assert.strictEqual(appearance.barHeight, 50);
+});

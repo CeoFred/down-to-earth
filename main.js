@@ -9,6 +9,7 @@ const { spawn } = require('child_process');
 const { createNdiOutput } = require('./ndi');
 const { setupUpdates } = require('./updater');
 const { createTimerEngine } = require('./timer-engine');
+const { createMediaStore } = require('./media-store');
 const { normalizeAttention, DEFAULT_ATTENTION } = require('./attention');
 const { loadConfigFile, saveConfigFile, ensureItemIds } = require('./config-store');
 // tunnelmole is an ES module, we will dynamic import it in the handler
@@ -58,6 +59,14 @@ function getLocalIpAddress() {
   }
 }
 
+const mediaDir = path.join(app.getPath('userData'), 'media');
+const media = createMediaStore(mediaDir);
+const mediaActions = {
+  'timer:mediaToken': () => ({ ok: true, token: media.issueToken() }),
+  'timer:listMedia': () => ({ ok: true, files: media.list() }),
+  'timer:deleteMedia': (name) => media.remove(name),
+};
+
 /* ---------------- CONFIG STORAGE ---------------- */
 const configPath = path.join(app.getPath('userData'), 'countdown-config.json');
 let config = {
@@ -80,23 +89,34 @@ let config = {
     ndiEnabled: false,
     ttsEnabled: true,
     alarmSound: 'pulse',
+    alarm: { volume: 80, repeat: 1, output: 'controller' },  // output: controller, projector, both
     playlists: [],               // The scheduled rundown lineup
     milestones: [600, 300, 120, 60, 30], // Defaults: 10m, 5m, 2m, 1m, 30s
     readPlaylistTitle: true,
     appearance: {
-      timerSize: "24vw",
+      timerSize: 50,
       timerColor: "#ffffff",
       timerFont: "Outfit",
-      titleSize: "6vh",
+      titleSize: 50,
       titleColor: "rgba(255, 255, 255, 0.8)",
       titleFont: "Outfit",
-      notesSize: "4.5vh",
+      notesSize: 50,
       notesColor: "#ffffff",
       notesFont: "Outfit",
-      clockSize: "17vh",
+      clockSize: 50,
       clockColor: "rgba(255, 255, 255, 0.83)",
       barColor: "#3b82f6",
-      barHeight: "12px"
+      barHeight: 50,
+      background: {
+        type: "color",            // "color", "gradient", "image", "video", "animation"
+        color: "#000000",
+        color2: "#1e3a8a",
+        angle: 160,
+        file: "",
+        animation: "aurora",
+        dim: 0,
+        blur: 0
+      }
     },
     visibility: {
       showTimer: true,
@@ -296,6 +316,12 @@ server.on('error', (err) => {
 });
 const controllerOutPath = path.join(__dirname, 'controller', 'controller', 'out');
 const hasControllerBuild = fs.existsSync(path.join(controllerOutPath, 'index.html'));
+
+// Uploaded backgrounds and sounds
+expressApp.post('/media', media.upload);
+expressApp.use('/media', express.static(mediaDir, {
+  setHeaders: (response) => response.setHeader('X-Content-Type-Options', 'nosniff'),
+}));
 
 // Serve project files for remote web clients
 if (hasControllerBuild) {
@@ -538,6 +564,7 @@ io.on('connection', (socket) => {
     });
   };
 
+  Object.entries(mediaActions).forEach(([event, run]) => onChange(event, run));
   onChange('timer:savePreset', savePreset);
   onChange('timer:deletePreset', deletePreset);
   onChange('timer:saveSettings', applySettingsUpdate);
@@ -1184,6 +1211,9 @@ function stopAttention() {
   broadcast('timer:flash', { stop: true });
 }
 
+Object.entries(mediaActions).forEach(([channel, run]) => {
+  ipcMain.handle(channel, (event, payload) => run(payload));
+});
 ipcMain.handle('timer:flash', (event, options) => getAttention(options));
 ipcMain.handle('timer:stopFlash', () => stopAttention());
 ipcMain.handle('timer:skipTransition', () => timer.skipTransition());
