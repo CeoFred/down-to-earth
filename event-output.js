@@ -31,6 +31,7 @@ function createEventOutput({
       label: item?.label || '',
       labelPosition: item?.labelPosition === 'below' ? 'below' : 'above',
       look: item?.look || {},
+      atZero: item?.atZero || { type: 'none' },
       hostUrl: getHostUrl(),
     };
   }

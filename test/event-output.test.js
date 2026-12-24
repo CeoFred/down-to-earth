@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { createEventOutput } = require('../event-output');
-const { formatRemaining } = require('../countdown');
+const { formatRemaining, atZeroScene } = require('../countdown');
 
 const NOW = new Date(2026, 11, 24, 12, 0, 0).getTime();
 const CHRISTMAS = { id: 'xmas', target: '2026-12-25T00:00', label: 'until Christmas' };
@@ -39,6 +39,27 @@ test('shows the number format of the design', () => {
   assert.equal(formatRemaining(669_000), '11:09');
   assert.equal(formatRemaining(400), '00:01');
   assert.equal(formatRemaining(0), '00:00');
+});
+
+test('keeps the numbers up unless there is something to show at zero', () => {
+  for (const atZero of [undefined, { type: 'none' }, { type: 'image' }, { type: 'video', file: '' }]) {
+    assert.equal(atZeroScene(atZero), null);
+  }
+  assert.equal(atZeroScene({ type: 'text', text: 'Happy New Year' }).text, 'Happy New Year');
+  assert.equal(atZeroScene({ type: 'image', file: 'a.png', text: 'Hello' }).media, 'image');
+});
+
+test('a looping video stays, and one played once gives way', () => {
+  const video = { type: 'video', file: 'a.mp4', text: 'Merry Christmas' };
+  assert.equal(atZeroScene({ ...video, loop: true }, true).media, 'video');
+  assert.equal(atZeroScene({ ...video, loop: false }).text, '');
+  assert.deepEqual(
+    ['black', 'text', 'frame'].map((after) => {
+      const scene = atZeroScene({ ...video, loop: false, after }, true);
+      return [scene.media, scene.text];
+    }),
+    [[null, ''], [null, 'Merry Christmas'], ['video', '']],
+  );
 });
 
 test('saving and going live shows the countdown and its words', () => {

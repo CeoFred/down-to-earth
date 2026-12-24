@@ -27,6 +27,26 @@
       /* Off air: black, whatever the background is. */
       body.idle > #backdrop, body.idle > #countdown { visibility: hidden; }
 
+      /* What takes over when the time arrives. */
+      #at-zero { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+      #at-zero[hidden], body.idle > #at-zero { display: none; }
+      #at-zero img, #at-zero video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+      #message {
+        position: relative;
+        width: 92%;
+        font-size: var(--message-size);
+        font-weight: 800;
+        line-height: 1.15;
+        text-align: center;
+        overflow-wrap: break-word;
+      }
+      #message:empty { display: none; }
+      /* Words over a picture sit near the bottom, where they hide least. */
+      #at-zero.over-picture { align-items: flex-end; padding-bottom: 6vh; }
+      #at-zero.over-picture #message { text-shadow: 0 0.05em 0.4em rgba(0, 0, 0, 0.9); }
+      body.arrived > #countdown { display: none; }
+      body.blackout > #backdrop, body.blackout > #backdrop-dim { visibility: hidden; }
+
       #countdown {
         display: flex;
         flex-direction: column;
@@ -76,6 +96,10 @@
       <div id="label"></div>
       <div id="numbers"></div>
     </main>
+
+    <div id="at-zero" hidden>
+      <div id="message"></div>
+    </div>
 
     <!-- Only for remote viewers that have not entered the PIN. -->
     <form id="unlock" hidden>

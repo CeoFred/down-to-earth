@@ -15,8 +15,22 @@
     return hours ? `${pad(hours)}:${tail}` : tail;
   }
 
+  // What the screen shows once the time has arrived. `ended` says a video that
+  // plays once has finished. Null leaves the numbers up at zero.
+  function atZeroScene(atZero, ended = false) {
+    const { type = 'none', text = '', file = '', loop = true, after = 'black' } = atZero || {};
+    const scene = { media: null, file: '', loop: false, text: '', black: false };
+    if (type === 'text') return { ...scene, text };
+    if (type === 'image' && file) return { ...scene, media: 'image', file, text };
+    if (type !== 'video' || !file) return null;
+    if (!ended || loop) return { ...scene, media: 'video', file, loop, black: true };
+    if (after === 'frame') return { ...scene, media: 'video', file, black: true };
+    if (after === 'text') return { ...scene, text };
+    return { ...scene, black: true };
+  }
+
   if (typeof module !== 'undefined') {
-    module.exports = { formatRemaining };
+    module.exports = { formatRemaining, atZeroScene };
     return;
   }
 
@@ -86,9 +100,73 @@
       if (width > available) element.style.fontSize = `${(parseFloat(getComputedStyle(element).fontSize) * available) / width}px`;
     }
 
+    const layer = byId('at-zero');
+    const message = byId('message');
+    let playing = ''; // which at-zero content is up, so updates do not restart it
+    let ended = false;
+    let media = null;
+
+    function removeMedia() {
+      media?.remove();
+      media = null;
+    }
+
+    function addMedia(scene) {
+      const base = location.protocol === 'file:' ? view.hostUrl : '';
+      const element = document.createElement(scene.media === 'video' ? 'video' : 'img');
+      element.src = `${base}/media/${encodeURIComponent(scene.file)}`;
+      layer.prepend(element);
+      media = element;
+      if (scene.media !== 'video') return;
+
+      Object.assign(element, { loop: scene.loop, playsInline: true });
+      element.addEventListener('ended', () => {
+        ended = true;
+        render();
+      });
+      // A file that cannot be played counts as finished, so the screen moves on.
+      element.addEventListener('error', () => {
+        ended = true;
+        render();
+      });
+      // Browsers only allow sound after a tap; a remote viewer plays silently instead.
+      element.play().catch(() => {
+        element.muted = true;
+        element.play().catch(() => {});
+      });
+    }
+
+    function renderAtZero() {
+      const arrived = view.phase === 'finished';
+      const key = arrived ? JSON.stringify([view.id, view.targetAt, view.atZero]) : '';
+      if (key !== playing) {
+        playing = key;
+        ended = false;
+        removeMedia();
+      }
+      const scene = arrived ? atZeroScene(view.atZero, ended) : null;
+      layer.hidden = !scene;
+      document.body.classList.toggle('arrived', Boolean(scene));
+      document.body.classList.toggle('blackout', Boolean(scene?.black));
+      if (!scene) return removeMedia();
+
+      if (!scene.media) removeMedia();
+      else if (!media) addMedia(scene);
+      layer.classList.toggle('over-picture', scene.media === 'image');
+
+      const look = view.look || {};
+      message.textContent = scene.text;
+      message.style.setProperty('--message-size', `calc(${size('titleSize', look.labelSize)} * ${scene.media ? 1 : 2})`);
+      Object.assign(message.style, {
+        color: look.labelColor || '#ffffff',
+        fontFamily: root.DTETextSize.resolveFontStack(look.labelFont),
+      });
+      root.DTELayout.fitBlock(message, window.innerHeight * 0.8);
+    }
+
     function render() {
       document.body.classList.toggle('idle', view.phase === 'idle');
-      if (view.phase === 'idle') return;
+      if (view.phase === 'idle') return renderAtZero();
 
       const look = view.look || {};
       const { resolveFontStack } = root.DTETextSize;
@@ -110,6 +188,7 @@
         fontFamily: resolveFontStack(look.numberFont),
       });
       fitWidth(numbers);
+      renderAtZero();
     }
 
     const show = (next) => {

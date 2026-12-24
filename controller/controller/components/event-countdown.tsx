@@ -1,10 +1,11 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Broadcast, Copy, Play, Plus, Power, Stop, Trash } from "@phosphor-icons/react"
 
 import { BackgroundSettings, defaultBackground } from "@/components/background-settings"
 import { CommitInput } from "@/components/commit-input"
+import { MediaPicker } from "@/components/media-picker"
 import { TextSize } from "@/components/text-size"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -17,6 +18,7 @@ import {
   formatRemaining,
   newEventItem,
   toTarget,
+  type AtZero,
   type EventApi,
   type EventItem,
   type EventLook,
@@ -86,6 +88,77 @@ function FontField({
   )
 }
 
+const KINDS = [
+  ["none", "Keep 00:00"],
+  ["text", "Text"],
+  ["image", "Picture"],
+  ["video", "Video"],
+] as const
+
+const AFTER = [
+  ["black", "Black screen"],
+  ["text", "A text"],
+  ["frame", "Its last frame"],
+] as const
+
+function Choices<T extends string>({ options, value, onChange }: { options: readonly (readonly [T, string])[]; value: T; onChange: (value: T) => void }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {options.map(([option, label]) => (
+        <Button key={option} size="sm" variant={value === option ? "default" : "outline"} onClick={() => onChange(option)}>
+          {label}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+function AtZeroSettings({ value, media, onChange }: { value: AtZero; media: MediaApi | undefined; onChange: (patch: Partial<AtZero>) => void }) {
+  const type = value.type || "none"
+  const loop = value.loop ?? true
+  const after = value.after || "black"
+  const words = (label: string) => (
+    <Field label={label}>
+      <CommitInput aria-label={label} placeholder="Happy New Year!" value={value.text || ""} onCommit={(text) => onChange({ text })} />
+    </Field>
+  )
+
+  return (
+    <Card className="lg:col-span-3">
+      <CardHeader>
+        <CardTitle>At zero</CardTitle>
+        <CardDescription>What takes over when the time arrives.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4 md:grid-cols-2">
+        <div className="grid content-start gap-3">
+          {/* A new kind of file needs a new choice. */}
+          <Choices options={KINDS} value={type} onChange={(next) => next !== type && onChange({ type: next, file: "" })} />
+          {(type === "image" || type === "video") && (
+            <MediaPicker key={type} api={media} kind={type} value={value.file || ""} onChange={(file) => onChange({ file })} />
+          )}
+          {type === "text" && words("Text")}
+          {type === "image" && words("Text over the picture (optional)")}
+        </div>
+        {type === "video" && (
+          <div className="grid content-start gap-3">
+            <label className="flex items-center justify-between rounded-lg border bg-background/40 px-3 py-2 text-sm">
+              Play again and again
+              <Switch checked={loop} onCheckedChange={(next) => onChange({ loop: next })} />
+            </label>
+            {!loop && (
+              <Field label="After it finishes">
+                <Choices options={AFTER} value={after} onChange={(next) => onChange({ after: next })} />
+              </Field>
+            )}
+            {!loop && after === "text" && words("Text")}
+            <p className="text-xs text-muted-foreground">Sound plays from the countdown screen&apos;s computer. NDI carries no sound.</p>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function EventCountdown({ api, media, saved, view, status, mainDisplayId, isRemote, viewerUrl, fonts, onCopy }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [displayChoice, setDisplayChoice] = useState<number | null>(null)
@@ -98,6 +171,11 @@ export function EventCountdown({ api, media, saved, view, status, mainDisplayId,
   const liveId = saved?.liveId ?? null
   const item = items.find((candidate) => candidate.id === selectedId) ?? items.find((candidate) => candidate.id === liveId) ?? items[0]
   const look = item?.look || {}
+  // For edits that finish later, such as an upload, so they build on what is current.
+  const current = useRef(items)
+  useEffect(() => {
+    current.current = items
+  })
 
   const send = () => {
     timer.current = null
@@ -121,13 +199,16 @@ export function EventCountdown({ api, media, saved, view, status, mainDisplayId,
 
   const change = (patch: Partial<EventItem>) => {
     if (!item) return
-    saveItems((latest.current ?? items).map((candidate) => (candidate.id === item.id ? { ...candidate, ...patch } : candidate)))
+    saveItems((latest.current ?? current.current).map((candidate) => (candidate.id === item.id ? { ...candidate, ...patch } : candidate)))
   }
 
+  const newest = () => (latest.current ?? current.current).find((candidate) => candidate.id === item?.id)
+
   const changeLook = (patch: Partial<EventLook>) => {
-    const current = (latest.current ?? items).find((candidate) => candidate.id === item?.id)
-    change({ look: { ...current?.look, ...patch } })
+    change({ look: { ...newest()?.look, ...patch } })
   }
+
+  const changeAtZero = (patch: Partial<AtZero>) => change({ atZero: { ...newest()?.atZero, ...patch } })
 
   const add = () => {
     const next = newEventItem()
@@ -267,12 +348,11 @@ export function EventCountdown({ api, media, saved, view, status, mainDisplayId,
           key={item.id}
           api={media}
           value={{ ...defaultBackground, ...look.background }}
-          onChange={(patch) => {
-            const current = (latest.current ?? items).find((candidate) => candidate.id === item.id)
-            changeLook({ background: { ...defaultBackground, ...current?.look?.background, ...patch } })
-          }}
+          onChange={(patch) => changeLook({ background: { ...defaultBackground, ...newest()?.look?.background, ...patch } })}
         />
       )}
+
+      {item && <AtZeroSettings key={`at-zero-${item.id}`} value={item.atZero || {}} media={media} onChange={changeAtZero} />}
 
       <Card className="lg:col-span-3">
         <CardHeader>

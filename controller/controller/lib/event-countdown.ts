@@ -13,6 +13,15 @@ export type EventLook = {
   labelFont?: string
 }
 
+export type AtZero = {
+  type?: "none" | "text" | "image" | "video"
+  text?: string
+  file?: string
+  /** Video only. */
+  loop?: boolean
+  after?: "black" | "text" | "frame"
+}
+
 export type EventItem = {
   id: string
   name: string
@@ -21,6 +30,7 @@ export type EventItem = {
   label?: string
   labelPosition?: "above" | "below"
   look?: EventLook
+  atZero?: AtZero
 }
 
 export type EventSaved = {
