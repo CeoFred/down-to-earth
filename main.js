@@ -564,7 +564,9 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:getDevices', () => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
+    // Controllers ask for this while still logging in. An auth:error here would
+    // make them discard the saved PIN, so ignore it; login broadcasts the list.
+    if (!isController()) return;
     socket.emit('timer:devicesUpdate', Array.from(remoteDevices.values()));
   });
 
