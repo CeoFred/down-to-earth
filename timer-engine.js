@@ -6,7 +6,7 @@ const TICK_MS = 250;
 const ADVANCE_AFTER_MS = 10000;
 
 function itemDurationMs(item) {
-  return (item.minutes * 60 + item.seconds) * 1000;
+  return ((item.hours || 0) * 3600 + (item.minutes || 0) * 60 + (item.seconds || 0)) * 1000;
 }
 
 function itemWrapUp(item, defaults) {
@@ -59,10 +59,13 @@ function createTimerEngine({
     isOvertime: false,
     overtimeMs: 0,
     activeWrapUp: null, // Current timer's wrap-up overrides
+    isStarting: false, // Waiting out the start delay
+    startsInMs: 0,
     currentPlaylistIndex: -1,
   };
   let interval = null;
   let endsAt = null;
+  let startsAt = null;
   let overtimeStartedAt = null;
 
   function stopTicking() {
@@ -74,6 +77,14 @@ function createTimerEngine({
   function syncFromClock() {
     if (!state.isRunning) return false;
     const time = now();
+
+    if (state.isStarting) {
+      state.startsInMs = Math.max(0, startsAt - time);
+      if (state.startsInMs > 0) return false;
+      state.isStarting = false;
+      // Count from when the delay ended, not from this tick.
+      endsAt = startsAt + state.remainingMs;
+    }
 
     if (state.isOvertime) {
       state.overtimeMs = Math.max(0, time - (overtimeStartedAt || time));
@@ -91,7 +102,9 @@ function createTimerEngine({
 
   function anchorToClock() {
     const time = now();
-    if (state.isOvertime) {
+    if (state.isStarting) {
+      startsAt = time + state.startsInMs;
+    } else if (state.isOvertime) {
       endsAt = time;
       overtimeStartedAt = time - state.overtimeMs;
     } else {
@@ -134,6 +147,13 @@ function createTimerEngine({
     interval = setIntervalFn(tick, TICK_MS);
   }
 
+  // A playlist item's own delay wins over the default. 0 means start at once.
+  function startDelayMs(index) {
+    const settings = getSettings();
+    const seconds = settings.playlists?.[index]?.delaySec ?? settings.startDelaySec;
+    return Math.max(0, Number(seconds) || 0) * 1000;
+  }
+
   function start(ms, wrapUp = null, index = -1) {
     state.currentPlaylistIndex = index;
     if (typeof ms === 'number') {
@@ -143,6 +163,8 @@ function createTimerEngine({
       state.isOvertime = false;
       state.activeWrapUp = wrapUp;
     }
+    state.startsInMs = state.remainingMs > 0 ? startDelayMs(index) : 0;
+    state.isStarting = state.startsInMs > 0;
     if (state.remainingMs <= 0) {
       state.remainingMs = 0;
       state.isOvertime = true;
@@ -160,6 +182,7 @@ function createTimerEngine({
     state.isRunning = false;
     state.isPaused = true;
     endsAt = null;
+    startsAt = null;
     overtimeStartedAt = null;
     stopTicking();
     onRunningChange();
@@ -184,6 +207,8 @@ function createTimerEngine({
       isOvertime: false,
       overtimeMs: 0,
       activeWrapUp: null,
+      isStarting: false,
+      startsInMs: 0,
       currentPlaylistIndex: -1,
     });
     endsAt = null;
@@ -196,6 +221,9 @@ function createTimerEngine({
   // Zero or less means that far into overtime.
   function seek(ms) {
     const target = Number(ms) || 0;
+    // Moving the position skips whatever is left of the start delay.
+    state.isStarting = false;
+    state.startsInMs = 0;
     state.isOvertime = target <= 0;
     state.remainingMs = state.isOvertime ? 0 : target;
     state.overtimeMs = state.isOvertime ? Math.abs(target) : 0;

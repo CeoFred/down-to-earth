@@ -97,3 +97,45 @@ test('the running position follows removals', () => {
   assert.strictEqual(getIndexAfterPlaylistChange([a, b, c], [a, c], 1), -1);
   assert.strictEqual(getIndexAfterPlaylistChange([a, b, c], [a, b], 0), 0);
 });
+
+test('the start delay holds the countdown, then counts from when it ended', () => {
+  const { timer, pass } = setup({ startDelaySec: 3 });
+  timer.start(10000);
+  pass(2000);
+  assert.strictEqual(timer.getState().isStarting, true);
+  assert.strictEqual(timer.getState().startsInMs, 1000);
+  assert.strictEqual(timer.getState().remainingMs, 10000);
+  pass(2000);
+  assert.strictEqual(timer.getState().isStarting, false);
+  assert.strictEqual(timer.getState().remainingMs, 9000);
+});
+
+test('pausing holds the start delay and reset cancels it', () => {
+  const { timer, pass } = setup({ startDelaySec: 5 });
+  timer.start(10000);
+  pass(2000);
+  timer.pause();
+  pass(10000);
+  timer.resume();
+  assert.strictEqual(timer.getState().startsInMs, 3000);
+  timer.reset();
+  assert.strictEqual(timer.getState().isStarting, false);
+});
+
+test("a playlist item's own delay wins, including no delay", () => {
+  const playlists = [{ title: 'A', minutes: 1, seconds: 0, delaySec: 0 }, { title: 'B', minutes: 1, seconds: 0, delaySec: 8 }];
+  const { timer } = setup({ startDelaySec: 3, playlists });
+  timer.start(60000, null, 0);
+  assert.strictEqual(timer.getState().isStarting, false);
+  timer.start(60000, null, 1);
+  assert.strictEqual(timer.getState().startsInMs, 8000);
+});
+
+test('advancing uses hours and the next item delay', () => {
+  const playlists = [{ title: 'A', minutes: 0, seconds: 1 }, { title: 'B', hours: 2, minutes: 0, seconds: 0 }];
+  const { timer, pass } = setup({ autoAdvance: true, startDelaySec: 30, playlists });
+  timer.start(1000, null, 0);
+  pass(41000);
+  assert.strictEqual(timer.getState().totalMs, 7200000);
+  assert.strictEqual(timer.getState().isStarting, true);
+});

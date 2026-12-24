@@ -1,20 +1,14 @@
-function formatTime(ms) {
+// MM:SS, or H:MM:SS from an hour up.
+function timeParts(ms) {
   const totalSeconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(
-    2,
-    "0"
-  )}`;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const parts = [minutes, totalSeconds % 60].map((part) => String(part).padStart(2, "0"));
+  return hours ? [String(hours), ...parts] : parts;
 }
 
 function formatTimeHTML(ms) {
-  const totalSeconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${String(minutes).padStart(2, "0")}<span class="timer-symbol">:</span>${String(seconds).padStart(2, "0")}`;
+  return timeParts(ms).join('<span class="timer-symbol">:</span>');
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
@@ -127,6 +121,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     let audioCtx = null;
     let isFlashActive = false;
     let fitRaf = null;
+    let lastCountdownSecond = null;
+    let fittedTimeLength = 0;
 
     function playBeep(freq = 880, duration = 0.15) {
       try {
@@ -199,7 +195,37 @@ window.addEventListener('DOMContentLoaded', async () => {
       });
     }
 
-    function render({ remainingMs, totalMs, isOvertime, overtimeMs, isPaused, isRunning, currentPlaylistIndex, currentTitle, activeWrapUp }) {
+    // Shrinks the digits when they would run off the screen, as with H:MM:SS.
+    function fitTimeText() {
+      if (!timeDisplay || timeDisplay.offsetParent === null) return;
+      fittedTimeLength = timeDisplay.textContent.length;
+      timeDisplay.style.fontSize = '';
+      const focusScale = document.body.classList.contains('focus-timer') ? 1.15 : 1;
+      const maxWidth = (window.innerWidth * 0.94) / focusScale;
+      const width = timeDisplay.scrollWidth;
+      if (width <= maxWidth) return;
+      const basePx = parseFloat(getComputedStyle(timeDisplay).fontSize);
+      timeDisplay.style.fontSize = `${Math.floor(basePx * (maxWidth / width))}px`;
+    }
+
+    function setTimeHTML(html) {
+      timeDisplay.innerHTML = html;
+      if (timeDisplay.textContent.length !== fittedTimeLength) fitTimeText();
+    }
+
+    // The 3, 2, 1 before a delayed timer starts, with a beep on the last three.
+    function renderCountdown(startsInMs, config) {
+      const second = Math.ceil(startsInMs / 1000);
+      label.style.display = 'none';
+      timeDisplay.style.display = 'block';
+      setTimeHTML(String(second));
+      if (second !== lastCountdownSecond && second <= 3 && config?.settings?.startBeep !== false) {
+        playBeep(660, 0.15);
+      }
+      lastCountdownSecond = second;
+    }
+
+    function render({ remainingMs, totalMs, isOvertime, overtimeMs, isPaused, isRunning, currentPlaylistIndex, currentTitle, activeWrapUp, isStarting, startsInMs }) {
       const config = (window.lastConfig || state.config);
       const vis = config?.settings?.visibility || { showTimer: true, showBar: true, showTitle: true, showNotes: true, showClock: false };
       const wrapUp = activeWrapUp || config?.settings?.wrapUp || { yellowMs: 60000, redMs: 30000, flashOnRed: true, flashOnOvertime: true };
@@ -215,7 +241,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         if (timerStack) timerStack.style.display = (vis.showTimer || vis.showClock) ? 'flex' : 'none';
         label.style.display = 'none';
         timeDisplay.style.display = vis.showTimer ? 'block' : 'none';
-        timeDisplay.innerHTML = `<span class="timer-symbol">-</span>${formatTimeHTML(overtimeMs)}`;
+        setTimeHTML(`<span class="timer-symbol">-</span>${formatTimeHTML(overtimeMs)}`);
         timeDisplay.classList.add('overtime');
         timeDisplay.classList.remove('pulsing');
         
@@ -265,7 +291,16 @@ window.addEventListener('DOMContentLoaded', async () => {
         label.style.display = vis.showTimer ? 'block' : 'none';
         label.textContent = '';
         timeDisplay.style.display = vis.showTimer ? 'block' : 'none';
-        timeDisplay.innerHTML = formatTimeHTML(remainingMs);
+        if (isStarting) {
+          renderCountdown(startsInMs, config);
+        } else {
+          setTimeHTML(formatTimeHTML(remainingMs));
+          // A short beep marks the start after a countdown.
+          if (lastCountdownSecond !== null) {
+            if (isRunning && config?.settings?.startBeep !== false) playBeep(990, 0.4);
+            lastCountdownSecond = null;
+          }
+        }
         timeDisplay.classList.remove('overtime');
         timeDisplay.classList.remove('overtime-pulse');
         
@@ -273,7 +308,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         bgLayer.classList.remove('overtime');
 
         // Segment Entrance Animation Trigger
-        if (isRunning && remainingMs > 0 && !window.entranceTriggered) {
+        if (isRunning && !isStarting && remainingMs > 0 && !window.entranceTriggered) {
           window.entranceTriggered = true;
           const wrapper = document.querySelector('.content-wrapper');
           if (wrapper) {
@@ -290,7 +325,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         if (container) container.classList.remove('flashing-indefinite');
 
         // Urgency Logic (< 60s)
-        if (remainingMs > 0 && remainingMs <= 60000) {
+        if (!isStarting && remainingMs > 0 && remainingMs <= 60000) {
           timeDisplay.classList.add('pulsing');
           bgLayer.classList.add('urgency');
         } else {
@@ -315,7 +350,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         // Progress Bar Visibility
         if (container) container.style.display = vis.showBar ? 'flex' : 'none';
 
-        if (totalMs > 0) {
+        if (totalMs > 0 && !isStarting) {
           setSegments(remainingMs, totalMs, wrapUp);
         } else {
           setSegments(0, 1, wrapUp);
@@ -443,6 +478,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
 
     function fitProjectorLayout() {
+      fitTimeText();
       fitTitleText();
       fitTransitionTitleText();
       fitNotesText();

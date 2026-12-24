@@ -63,6 +63,8 @@ let config = {
   customPresets: [],
   settings: {
     autoAdvance: false,
+    startDelaySec: 0,            // Countdown before a timer starts; 0 = none
+    startBeep: true,
     ndiEnabled: false,
     ttsEnabled: true,
     alarmSound: 'pulse',
