@@ -101,7 +101,7 @@
       }
 
       #label {
-        font-size: clamp(20px, 10vw, 15vh);
+        font-size: clamp(20px, 7vw, 10vh);
         font-weight: 1000;
         margin: 0;
         color: var(--danger-color);
@@ -148,115 +148,130 @@
         flex-shrink: 2;
       }
       
-      /* Horizon Split Transition (Full Screen) */
-      #next-item-preview {
+      /* ---- Between playlist items ---- */
+      #stage {
+        --stage-bg: radial-gradient(circle at center, #450a0a 0%, #000 75%);
+        --stage-next-bg: radial-gradient(circle at 50% 40%, #1e3a8a 0%, #020617 75%);
+        --stage-accent: #60a5fa;
+        --stage-glow: 0 0 6vh rgba(255, 255, 255, 0.55);
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
         display: none;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        width: 100%;
-        animation: card-reveal 0.8s cubic-bezier(0.16, 1, 0.3, 1);
-      }
-
-      body.transition-mode #next-item-preview {
-        display: flex;
-        flex: 1.5; /* Takes upper portion */
-        z-index: 100;
-        margin-top: -5vh; 
-      }
-
-      .next-badge {
-        background: var(--accent-color);
-        color: #000;
-        font-weight: 900;
-        font-size: 2.5vh;
-        padding: 1vh 3vw;
-        border-radius: 100px;
-        text-transform: uppercase;
-        letter-spacing: 0.4em;
-        margin-bottom: 5vh;
-        box-shadow: 0 0 4vh rgba(var(--accent-rgb), 0.4);
-      }
-
-      .next-title {
-        font-size: clamp(60px, 15vw, 20vh);
-        font-weight: 1000;
-        color: #fff;
+        gap: 3vh;
         text-align: center;
-        line-height: 0.95;
-        width: 95vw;
-        max-width: 95vw;
-        max-height: 46vh;
+        text-transform: uppercase;
+        background: var(--stage-bg);
+        font-family: var(--title-font);
         overflow: hidden;
-        text-shadow: 0 20px 80px rgba(0,0,0,0.8);
+      }
+      #stage.theme-bold {
+        --stage-bg: #dc2626;
+        --stage-next-bg: #facc15;
+        --stage-accent: #000;
+        --stage-glow: none;
+      }
+      #stage.theme-bold.act-next, #stage.theme-bold.act-handover { color: #000; }
+      #stage.theme-minimal {
+        --stage-bg: #000;
+        --stage-next-bg: #000;
+        --stage-accent: #fff;
+        --stage-glow: none;
+      }
+      #stage.active, #stage.leaving { display: flex; }
+      #stage.act-next, #stage.act-handover { background: var(--stage-next-bg); }
+      #stage.leaving { animation: stage-open 0.7s ease-in forwards; }
+      @keyframes stage-open {
+        from { clip-path: circle(150% at 50% 50%); }
+        to { clip-path: circle(0% at 50% 50%); }
+      }
+
+      #stage-message, #stage-title {
+        width: 92vw;
+        max-height: 40vh;
+        line-height: 1;
+        font-weight: 900;
+        overflow: hidden;
         overflow-wrap: anywhere;
-        word-break: break-word;
-        hyphens: auto;
       }
-
-      .transition-divider {
-        width: 90vw;
-        height: 1px;
-        background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
-        margin: 6vh 0;
-        display: none; /* Controlled by body class */
-        position: relative;
+      #stage-message { font-size: 18vh; text-shadow: var(--stage-glow); display: none; overflow: visible; }
+      #stage-message span { display: inline-block; animation: letter-land 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) backwards; }
+      @keyframes letter-land {
+        from { opacity: 0; transform: translateY(-8vh) scale(1.8); }
       }
+      .act-timeup #stage-message, .act-end #stage-message { display: block; }
 
-      body.transition-mode .transition-divider {
-        display: block;
-      }
-
-      .transition-progress-container {
+      /* Burst of light and shockwave when time runs out */
+      #stage::before, #stage::after {
+        content: "";
         position: absolute;
-        top: -2px;
-        left: 0;
-        width: 100%;
-        height: 5px;
-        background: rgba(255, 255, 255, 0.05);
-        border-radius: 100px;
-        overflow: hidden;
+        left: 50%;
+        top: 50%;
+        width: 40vmin;
+        height: 40vmin;
+        border-radius: 50%;
+        translate: -50% -50%;
+        opacity: 0;
+        pointer-events: none;
+      }
+      #stage.act-timeup::before { background: radial-gradient(circle, #fff 0%, transparent 65%); animation: burst 0.9s ease-out; }
+      #stage.act-timeup::after { border: 1.5vmin solid #fff; animation: shockwave 1.2s ease-out 0.1s; }
+      @keyframes burst { from { opacity: 0.95; scale: 0.2; } to { opacity: 0; scale: 3; } }
+      @keyframes shockwave { from { opacity: 0.9; scale: 0.1; } to { opacity: 0; scale: 6; } }
+
+      #stage-up-next, #stage-title-mask, #stage-meta, #stage-dial { display: none; }
+      .act-next #stage-up-next, .act-handover #stage-up-next,
+      .act-next #stage-meta, .act-handover #stage-meta { display: block; }
+      .act-next #stage-title-mask, .act-handover #stage-title-mask { display: block; overflow: hidden; }
+      .act-next #stage-title, .act-handover #stage-title { animation: title-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+      @keyframes title-rise { from { translate: 0 110%; } }
+      #stage-up-next { color: var(--stage-accent); font-size: 3.5vh; font-weight: 800; letter-spacing: 0.5em; }
+      #stage-title { font-size: 16vh; }
+      #stage-meta { font-size: 3.5vh; opacity: 0.75; font-variant-numeric: tabular-nums; }
+
+      .act-next #stage-dial, .act-handover #stage-dial { display: grid; place-items: center; }
+      #stage-dial { width: 30vmin; height: 30vmin; position: relative; }
+      #stage-dial svg { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke-width: 6; }
+      #stage-dial .track { stroke: currentColor; opacity: 0.15; }
+      #stage-ring { stroke: var(--stage-accent); stroke-linecap: round; stroke-dasharray: 282.74; transition: stroke-dashoffset 0.25s linear; }
+      #stage-count { font-size: 12vmin; font-weight: 900; font-variant-numeric: tabular-nums; }
+      .act-handover #stage-dial { animation: handover-pulse 1s ease-in-out infinite; }
+      @keyframes handover-pulse { 50% { scale: 1.15; } }
+      .act-handover::after { border: 1vmin solid var(--stage-accent); animation: shockwave 1s ease-out infinite; }
+      #stage.held #stage-dial { animation: none; opacity: 0.6; }
+
+      @media (prefers-reduced-motion: reduce) {
+        #stage, #stage *, #stage::before, #stage::after { animation: none !important; transition: none !important; }
+        #stage.leaving { display: none; }
       }
 
-      #transition-progress-fill {
-        height: 100%;
-        width: 0%;
-        background: linear-gradient(90deg, var(--accent-color), #fff, var(--accent-color));
-        box-shadow: 0 0 3vh var(--accent-color);
-        transition: width 0.15s linear;
+      /* ---- Rundown strip ---- */
+      #rundown {
+        position: fixed;
+        top: 1.5vh;
+        left: 2vw;
+        right: 2vw;
+        z-index: 900;
+        display: flex;
+        align-items: center;
+        gap: 1.5vw;
+        font-size: 2.6vh;
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.75);
       }
+      #rundown[hidden], #attention[hidden] { display: none; }
+      #rundown-strip { flex: 1; display: flex; gap: 0.4vw; }
+      #rundown-strip i { flex: 1; height: 0.8vh; border-radius: 1vh; background: rgba(255, 255, 255, 0.15); }
+      #rundown-strip i.done { background: rgba(255, 255, 255, 0.5); }
+      #rundown-strip i.current { background: var(--bar-color); }
+      #rundown-next { max-width: 40vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      body.has-rundown .content-wrapper { padding-top: 7vh; }
 
-      body.transition-mode #time {
-        position: relative;
-        font-size: 14vw !important;
-        opacity: 0.9;
-        color: var(--danger-color);
-        text-shadow: 0 0 40px rgba(239, 68, 68, 0.5);
-        margin-top: 0;
-        z-index: 101;
-        flex: 1; /* Takes lower portion */
-        display: flex !important;
-        align-items: flex-start;
-      }
-
-      body.transition-mode .content-wrapper {
-        justify-content: center;
-        height: 100vh;
-        gap: 0;
-      }
-
-      @keyframes card-reveal {
-        from { opacity: 0; transform: translateY(40px) scale(0.9); }
-        to { opacity: 1; transform: translateY(0) scale(1); }
-      }
-
-      body.transition-mode #title,
-      body.transition-mode #notes-container,
-      body.transition-mode .progress-container,
-      body.transition-mode #label,
-      body.transition-mode #clock {
-        display: none !important;
-      }
+      /* ---- Get Attention, whole screen ---- */
+      #attention { position: fixed; inset: 0; z-index: 3000; pointer-events: none; }
 
       @keyframes slide-up {
         from { opacity: 0; transform: translateY(30px); }
@@ -381,33 +396,6 @@
       }
       .overtime-pulse {
         animation: heartbeat 1.2s infinite ease-in-out !important;
-      }
-
-      /* ⚡️ Flash & Shake Signaling */
-      @keyframes energetic-shake {
-        0%, 100% { transform: translate(0, 0); }
-        25% { transform: translate(-4px, -2px); }
-        75% { transform: translate(4px, 2px); }
-      }
-
-      body.flash-blast {
-        background: rgba(255, 255, 255, 0.35) !important;
-        transition: background 0.15s ease;
-      }
-
-      .flash-active {
-        animation: energetic-shake 0.2s infinite !important;
-        filter: brightness(1.6) drop-shadow(0 0 20px rgba(255,255,255,0.6)) !important;
-        color: #fff !important;
-        text-shadow: 0 0 30px rgba(255, 255, 255, 0.8) !important;
-        z-index: 9999 !important;
-      }
-
-      .notes-flash {
-        animation: energetic-shake 0.25s infinite !important;
-        background: rgba(255, 255, 255, 0.15) !important;
-        box-shadow: 0 0 40px rgba(255, 255, 255, 0.2) !important;
-        border-radius: 24px;
       }
 
       /* Rich Message Styles */
@@ -544,6 +532,28 @@
   </head>
   <body>
     <div id="bg-layer"></div>
+
+    <div id="rundown" hidden>
+      <span id="rundown-count"></span>
+      <div id="rundown-strip"></div>
+      <span id="rundown-next"></span>
+    </div>
+
+    <div id="stage" aria-live="polite">
+      <div id="stage-message"></div>
+      <div id="stage-up-next">Up next</div>
+      <div id="stage-title-mask"><div id="stage-title"></div></div>
+      <div id="stage-meta"></div>
+      <div id="stage-dial">
+        <svg viewBox="0 0 100 100">
+          <circle class="track" cx="50" cy="50" r="45" />
+          <circle id="stage-ring" cx="50" cy="50" r="45" />
+        </svg>
+        <div id="stage-count"></div>
+      </div>
+    </div>
+
+    <div id="attention" hidden></div>
     
     <div class="content-wrapper">
       <div id="title"></div>
@@ -558,17 +568,6 @@
         <p id="notes-content"></p>
       </div>
 
-      <!-- Horizon Split Transition -->
-      <div id="next-item-preview">
-        <div class="next-badge">Up Next</div>
-        <div id="next-title-text" class="next-title">Opening Segment</div>
-      </div>
-
-      <div class="transition-divider">
-        <div class="transition-progress-container">
-          <div id="transition-progress-fill"></div>
-        </div>
-      </div>
     </div>
 
     <div class="progress-container">
@@ -578,6 +577,7 @@
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
+    <script src="projector-effects.js"></script>
     <script src="projector.js"></script>
 
     <!-- REMOTE PIN OVERLAY (Visible only when remote and unauthenticated) -->

@@ -3,7 +3,8 @@
  * a fake clock.
  */
 const TICK_MS = 250;
-const ADVANCE_AFTER_MS = 10000;
+// Time between a playlist item ending and the next one starting.
+const DEFAULT_TRANSITION_SEC = 10;
 
 function itemDurationMs(item) {
   return ((item.hours || 0) * 3600 + (item.minutes || 0) * 60 + (item.seconds || 0)) * 1000;
@@ -50,6 +51,31 @@ function createTimerEngine({
   let itemId = null;
   let startsAt = null;
   let overtimeStartedAt = null;
+  // The operator can hold the transition; held time does not count towards it.
+  let holdFrom = null;
+  let heldMs = 0;
+
+  function clearHold() {
+    holdFrom = null;
+    heldMs = 0;
+  }
+
+  // Between items: null unless an auto-advancing playlist item has ended.
+  function getTransition() {
+    const settings = getSettings();
+    const index = state.currentPlaylistIndex;
+    if (!state.isOvertime || !settings.autoAdvance || index < 0) return null;
+    const seconds = Number(settings.show?.transitionSec) || DEFAULT_TRANSITION_SEC;
+    const totalMs = Math.min(300, Math.max(3, seconds)) * 1000;
+    const elapsed = (holdFrom ?? state.overtimeMs) - heldMs;
+    return {
+      totalMs,
+      remainingMs: Math.max(0, totalMs - elapsed),
+      held: holdFrom !== null,
+      // After the last item the closing screen stays until a reset.
+      ended: !settings.playlists?.[index + 1],
+    };
+  }
 
   function stopTicking() {
     clearIntervalFn(interval);
@@ -101,7 +127,7 @@ function createTimerEngine({
     const settings = getSettings();
     const next = settings.playlists?.[nextIndex];
 
-    if (!next) return reset();
+    if (!next) return;
 
     onAdvance(next);
     start(itemDurationMs(next), itemWrapUp(next, settings.wrapUp), nextIndex);
@@ -111,12 +137,8 @@ function createTimerEngine({
     if (syncFromClock()) onFinished();
 
     // Only a playlist item has a "next". A manual timer keeps counting overtime.
-    if (
-      state.isOvertime &&
-      getSettings().autoAdvance &&
-      state.currentPlaylistIndex >= 0 &&
-      state.overtimeMs >= ADVANCE_AFTER_MS
-    ) {
+    const transition = getTransition();
+    if (transition && !transition.ended && !transition.held && transition.remainingMs <= 0) {
       return advance();
     }
 
@@ -138,6 +160,7 @@ function createTimerEngine({
   }
 
   function start(ms, wrapUp = null, index = -1) {
+    clearHold();
     state.currentPlaylistIndex = index;
     itemId = getSettings().playlists?.[index]?.id ?? null;
     if (typeof ms === 'number') {
@@ -183,6 +206,7 @@ function createTimerEngine({
   }
 
   function reset() {
+    clearHold();
     Object.assign(state, {
       remainingMs: 0,
       totalMs: 0,
@@ -206,6 +230,7 @@ function createTimerEngine({
   // Zero or less means that far into overtime.
   function seek(ms) {
     const target = Number(ms) || 0;
+    clearHold();
     // Moving the position skips whatever is left of the start delay.
     state.isStarting = false;
     state.startsInMs = 0;
@@ -226,15 +251,33 @@ function createTimerEngine({
     return state.currentPlaylistIndex !== previous;
   }
 
+  function skipTransition() {
+    const transition = getTransition();
+    if (transition && !transition.ended) advance();
+  }
+
+  function toggleHold() {
+    syncFromClock();
+    if (holdFrom !== null) {
+      heldMs += state.overtimeMs - holdFrom;
+      holdFrom = null;
+    } else if (getTransition()) {
+      holdFrom = state.overtimeMs;
+    }
+    onUpdate();
+  }
+
   return {
     start,
+    skipTransition,
+    toggleHold,
     pause,
     resume,
     reset,
     seek,
     playlistChanged,
-    getState: () => ({ ...state }),
+    getState: () => ({ ...state, transition: getTransition() }),
   };
 }
 
-module.exports = { createTimerEngine, ADVANCE_AFTER_MS, TICK_MS };
+module.exports = { createTimerEngine, DEFAULT_TRANSITION_SEC, TICK_MS };

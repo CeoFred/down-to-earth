@@ -74,12 +74,14 @@ test('a playlist item advances after 10 seconds, with its notes and warnings', (
   assert.deepStrictEqual(events.started, [0, 1]);
 });
 
-test('the last item returns to idle', () => {
+test('after the last item the closing screen stays until reset', () => {
   const { timer, pass } = setup({ autoAdvance: true });
   timer.start(1000, null, 1);
   pass(11000);
-  assert.strictEqual(timer.getState().isRunning, false);
-  assert.strictEqual(timer.getState().currentPlaylistIndex, -1);
+  assert.strictEqual(timer.getState().currentPlaylistIndex, 1);
+  assert.strictEqual(timer.getState().transition.ended, true);
+  timer.reset();
+  assert.strictEqual(timer.getState().transition, null);
 });
 
 test('a timer outside the playlist never starts it', () => {
@@ -146,4 +148,24 @@ test('advancing uses hours and the next item delay', () => {
   pass(41000);
   assert.strictEqual(timer.getState().totalMs, 7200000);
   assert.strictEqual(timer.getState().isStarting, true);
+});
+
+test('the time between items is configurable, and can be held or skipped', () => {
+  const settings = { autoAdvance: true, show: { transitionSec: 30 } };
+  const { timer, pass } = setup(settings);
+  timer.start(1000, null, 0);
+  pass(11000);
+  assert.strictEqual(timer.getState().transition.remainingMs, 20000);
+
+  timer.toggleHold();
+  pass(60000);
+  assert.strictEqual(timer.getState().currentPlaylistIndex, 0);
+  assert.strictEqual(timer.getState().transition.remainingMs, 20000);
+  timer.toggleHold();
+  pass(5000);
+  assert.strictEqual(timer.getState().transition.remainingMs, 15000);
+
+  timer.skipTransition();
+  assert.strictEqual(timer.getState().currentPlaylistIndex, 1);
+  assert.strictEqual(timer.getState().transition, null);
 });

@@ -48,7 +48,8 @@ window.addEventListener('DOMContentLoaded', async () => {
       onConfigUpdate: (cb) => socket.on('timer:configUpdate', cb),
       submitPin: (pin) => socket.emit('register', { pin, clientType: 'projector', deviceId: getDeviceId(), userAgent: navigator.userAgent }),
       onAuth: (cb) => socket.on('registered', (res) => cb(res.success)),
-      onFlash: (cb) => socket.on('timer:flash', cb)
+      onFlash: (cb) => socket.on('timer:flash', cb),
+      onPreviewTransition: (cb) => socket.on('timer:previewTransition', cb)
     };
 
     const overlay = document.getElementById('remoteAuthOverlay');
@@ -119,10 +120,16 @@ window.addEventListener('DOMContentLoaded', async () => {
     const bgLayer = document.getElementById('bg-layer');
     let lastZone = 'green';
     let audioCtx = null;
-    let isFlashActive = false;
     let fitRaf = null;
     let lastCountdownSecond = null;
     let fittedTimeLength = 0;
+
+    const stage = createStage({
+      playBeep: (freq, duration) => playBeep(freq, duration),
+      fitText: (element, minPx) => {
+        if (element.textContent.trim()) fitTextToBox(element, { parent: element, minPx });
+      },
+    });
 
     function playBeep(freq = 880, duration = 0.15) {
       try {
@@ -225,7 +232,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       lastCountdownSecond = second;
     }
 
-    function render({ remainingMs, totalMs, isOvertime, overtimeMs, isPaused, isRunning, currentPlaylistIndex, currentTitle, activeWrapUp, isStarting, startsInMs }) {
+    function render({ remainingMs, totalMs, isOvertime, overtimeMs, isPaused, isRunning, currentPlaylistIndex, currentTitle, activeWrapUp, isStarting, startsInMs, transition }) {
       const config = (window.lastConfig || state.config);
       const vis = config?.settings?.visibility || { showTimer: true, showBar: true, showTitle: true, showNotes: true, showClock: false };
       const wrapUp = activeWrapUp || config?.settings?.wrapUp || { yellowMs: 60000, redMs: 30000, flashOnRed: true, flashOnOvertime: true };
@@ -236,10 +243,18 @@ window.addEventListener('DOMContentLoaded', async () => {
       const container = document.querySelector('.progress-container');
       const timerStack = document.querySelector('.timer-stack');
 
+      // A real transition or countdown always replaces a preview.
+      if (isRunning && stage.isPreviewing() && (transition || isStarting)) stage.stopPreview();
+      if (transition) stage.show(transition, config, currentPlaylistIndex);
+      else if (!stage.isPreviewing()) stage.hide();
+      if (stage.renderRundown(config, currentPlaylistIndex ?? -1, !transition)) scheduleLayoutFit();
+
       if (isOvertime) {
         if (titleEl) titleEl.style.display = 'none';
         if (timerStack) timerStack.style.display = (vis.showTimer || vis.showClock) ? 'flex' : 'none';
-        label.style.display = 'none';
+        const message = config?.settings?.show?.timeUpMessage ?? "Time's up";
+        label.textContent = message;
+        label.style.display = vis.showTimer && message ? 'block' : 'none';
         timeDisplay.style.display = vis.showTimer ? 'block' : 'none';
         setTimeHTML(`<span class="timer-symbol">-</span>${formatTimeHTML(overtimeMs)}`);
         timeDisplay.classList.add('overtime');
@@ -255,32 +270,6 @@ window.addEventListener('DOMContentLoaded', async () => {
         
         setSegments(0, totalMs, wrapUp);
 
-        // Auto-Advance High Fidelity Transition
-        const isAutoAdvance = config?.settings?.autoAdvance;
-        const isTransitioning = isOvertime && isAutoAdvance && currentPlaylistIndex >= 0 && overtimeMs < 10000;
-        const nextIdx = (currentPlaylistIndex !== undefined ? currentPlaylistIndex : -1) + 1;
-        const nextItem = config?.settings?.playlists?.[nextIdx];
-
-        if (isTransitioning) {
-          document.body.classList.add('transition-mode');
-          const nextTextEl = document.getElementById('next-title-text');
-          if (nextTextEl) {
-            nextTextEl.textContent = nextItem ? nextItem.title : "End of Show";
-            scheduleLayoutFit();
-          }
-
-          // Update transition progress bar
-          const progressFill = document.getElementById('transition-progress-fill');
-          if (progressFill) {
-            const percent = Math.min(100, (overtimeMs / 10000) * 100);
-            progressFill.style.width = `${percent}%`;
-          }
-        } else {
-          document.body.classList.remove('transition-mode');
-          // Safety: reset progress bar when not transitioning
-          const progressFill = document.getElementById('transition-progress-fill');
-          if (progressFill) progressFill.style.width = '0%';
-        }
       } else {
         if (titleEl) {
           titleEl.style.display = vis.showTitle ? 'block' : 'none';
@@ -304,7 +293,6 @@ window.addEventListener('DOMContentLoaded', async () => {
         timeDisplay.classList.remove('overtime');
         timeDisplay.classList.remove('overtime-pulse');
         
-        document.body.classList.remove('transition-mode');
         bgLayer.classList.remove('overtime');
 
         // Segment Entrance Animation Trigger
@@ -331,17 +319,6 @@ window.addEventListener('DOMContentLoaded', async () => {
         } else {
           timeDisplay.classList.remove('pulsing');
           bgLayer.classList.remove('urgency');
-        }
-
-        // Apply Flash Persistent State
-        if (isFlashActive) {
-          timeDisplay.classList.add('flash-active');
-          const notesContainer = document.getElementById('notes-container');
-          if (notesContainer) notesContainer.classList.add('notes-flash');
-        } else {
-          timeDisplay.classList.remove('flash-active');
-          const notesContainer = document.getElementById('notes-container');
-          if (notesContainer) notesContainer.classList.remove('notes-flash');
         }
 
         // Restore lastZone if we reset to high time
@@ -458,15 +435,6 @@ window.addEventListener('DOMContentLoaded', async () => {
       });
     }
 
-    function fitTransitionTitleText() {
-      const nextTitle = document.getElementById('next-title-text');
-      if (!nextTitle || nextTitle.offsetParent === null || nextTitle.textContent.trim() === '') return;
-      fitTextToBox(nextTitle, {
-        parent: nextTitle,
-        minPx: 24
-      });
-    }
-
     function fitNotesText() {
       const content = document.getElementById('notes-content');
       const container = document.getElementById('notes-container');
@@ -480,7 +448,6 @@ window.addEventListener('DOMContentLoaded', async () => {
     function fitProjectorLayout() {
       fitTimeText();
       fitTitleText();
-      fitTransitionTitleText();
       fitNotesText();
     }
 
@@ -608,34 +575,10 @@ window.addEventListener('DOMContentLoaded', async () => {
       updateNotes(notes);
     });
 
-    if (window.timerAPI.onFlash) {
-      window.timerAPI.onFlash(() => {
-        // Activate persistent flash state
-        isFlashActive = true;
-        
-        // Immediate physical blast effect (Flash the entire background white)
-        document.body.classList.add('flash-blast');
-        setTimeout(() => document.body.classList.remove('flash-blast'), 200);
-
-        // Immediate manual render to apply styles instantly
-        if (window.lastState || state) {
-          render(window.lastState || state);
-        }
-
-        // Auto-clear after production-safe interval (3s)
-        setTimeout(() => {
-          isFlashActive = false;
-          // Render again to clear styles
-          if (window.lastState || state) {
-            render(window.lastState || state);
-          }
-        }, 3000);
-        
-        // Trigger high-attention signaling beep
-        playBeep(1200, 0.1); 
-        setTimeout(() => playBeep(1200, 0.1), 150);
-      });
-    }
+    window.timerAPI.onFlash?.((options) => stage.getAttention(options));
+    window.timerAPI.onPreviewTransition?.(() => {
+      if (!window.lastState?.isRunning) stage.playPreview(window.lastConfig || state.config);
+    });
 
     // Initial setup
     if (state.customTitle) {
@@ -649,6 +592,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       applyFocusMode(state.config);
     }
     render(state);
+    if (state.attention) stage.getAttention({ ...state.attention, sound: false });
     scheduleLayoutFit();
     window.addEventListener('resize', scheduleLayoutFit);
     window.addEventListener('orientationchange', scheduleLayoutFit);

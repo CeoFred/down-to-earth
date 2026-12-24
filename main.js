@@ -9,6 +9,7 @@ const { spawn } = require('child_process');
 const { createNdiOutput } = require('./ndi');
 const { setupUpdates } = require('./updater');
 const { createTimerEngine } = require('./timer-engine');
+const { normalizeAttention, DEFAULT_ATTENTION } = require('./attention');
 const { loadConfigFile, saveConfigFile, ensureItemIds } = require('./config-store');
 // tunnelmole is an ES module, we will dynamic import it in the handler
 
@@ -65,6 +66,17 @@ let config = {
     autoAdvance: false,
     startDelaySec: 0,            // Countdown before a timer starts; 0 = none
     startBeep: true,
+    show: {
+      transitionSec: 10,          // Time between playlist items when auto-advancing
+      timeUpMessage: "Time's up",
+      showNextTitle: true,
+      showRundown: true,          // "3 of 5" strip during a playlist
+      showNextLine: false,
+      endMessage: "Thank you",
+      theme: "cinematic"          // "cinematic", "bold", "minimal"
+    },
+    attention: DEFAULT_ATTENTION,
+    attentionFavorites: [],
     ndiEnabled: false,
     ttsEnabled: true,
     alarmSound: 'pulse',
@@ -548,9 +560,18 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('timer:flash', () => {
-    if (!isController()) return socket.emit('auth:error', 'Authentication required');
-    broadcast('timer:flash');
+  const controls = {
+    'timer:flash': getAttention,
+    'timer:stopFlash': stopAttention,
+    'timer:skipTransition': () => timer.skipTransition(),
+    'timer:toggleHold': () => timer.toggleHold(),
+    'timer:previewTransition': () => broadcast('timer:previewTransition'),
+  };
+  Object.entries(controls).forEach(([event, run]) => {
+    socket.on(event, (payload) => {
+      if (!isController()) return socket.emit('auth:error', 'Authentication required');
+      run(payload);
+    });
   });
 
   socket.on('timer:setNotes', (notes) => {
@@ -947,7 +968,9 @@ function broadcast(channel, data) {
   } else if (channel === 'timer:notes') {
     io.emit('timer:notes', data);
   } else if (channel === 'timer:flash') {
-    io.emit('timer:flash');
+    io.emit('timer:flash', data);
+  } else if (channel === 'timer:previewTransition') {
+    io.emit('timer:previewTransition');
   } else if (channel === 'timer:projectorStatus') {
     // Broadcast hardware status to all remote controllers
     io.emit('timer:projectorStatus', data);
@@ -1091,6 +1114,7 @@ function getTimerState(extra = {}) {
     customTitle,
     customNotes,
     currentTitle: getRunningItemTitle(),
+    attention: activeAttention,
     ...extra
   };
 }
@@ -1141,9 +1165,30 @@ ipcMain.handle('timer:seek', (event, ms) => {
   timer.seek(ms);
 });
 
-ipcMain.handle('timer:flash', () => {
-  broadcast('timer:flash');
-});
+// The effect running now, so screens that join or reload can show and stop it.
+let activeAttention = null;
+let attentionTimeout = null;
+
+function getAttention(options) {
+  clearTimeout(attentionTimeout);
+  activeAttention = normalizeAttention(options, config.settings.attention);
+  broadcast('timer:flash', activeAttention);
+  if (activeAttention.durationSec) {
+    attentionTimeout = setTimeout(() => { activeAttention = null; }, activeAttention.durationSec * 1000);
+  }
+}
+
+function stopAttention() {
+  clearTimeout(attentionTimeout);
+  activeAttention = null;
+  broadcast('timer:flash', { stop: true });
+}
+
+ipcMain.handle('timer:flash', (event, options) => getAttention(options));
+ipcMain.handle('timer:stopFlash', () => stopAttention());
+ipcMain.handle('timer:skipTransition', () => timer.skipTransition());
+ipcMain.handle('timer:toggleHold', () => timer.toggleHold());
+ipcMain.handle('timer:previewTransition', () => broadcast('timer:previewTransition'));
 
 ipcMain.handle("timer:getState", () => getTimerState({
   config,
