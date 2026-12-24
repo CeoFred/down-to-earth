@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, nativeImage, screen, shell } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain, nativeImage, screen, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
@@ -1128,6 +1128,12 @@ ipcMain.handle("timer:getState", () => getTimerState({
   projectorStatus: getProjectorStatus(),
   ndiStatus: ndiOutput.getStatus()
 }));
+
+// Pages served over plain HTTP have no clipboard API, so the app writes it here.
+ipcMain.handle('clipboard:write', (event, text) => {
+  clipboard.writeText(String(text));
+  return true;
+});
 
 ipcMain.handle("timer:savePreset", (event, preset) => {
   config.customPresets.push(preset);

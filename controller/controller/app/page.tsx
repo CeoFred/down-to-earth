@@ -60,6 +60,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { UpdateBanner, UpdateCard } from "@/components/updates"
 import { playAlarm, stopAlarm, unlockAudio } from "@/lib/alarm"
+import { copyToClipboard } from "@/lib/clipboard"
 
 type Appearance = {
   timerSize: string
@@ -228,6 +229,7 @@ type TimerApi = {
   onNdiStatus?: (cb: (status: NdiStatus) => void) => void
   controlProjector?: (action: string, data?: Record<string, unknown>) => unknown
   register?: (pin: string) => unknown
+  copyText?: (text: string) => Promise<unknown>
 }
 
 type SpeechPayload = string | { text?: string }
@@ -957,9 +959,9 @@ export default function Page() {
   }
 
   const copyText = async (value: string, label: string) => {
-    await navigator.clipboard?.writeText(value)
-    setCopyStatus(`${label} copied`)
-    setTimeout(() => setCopyStatus(""), 1500)
+    const copied = await copyToClipboard(value)
+    setCopyStatus(copied ? `${label} copied` : `Couldn't copy the ${label}. Select it and copy it by hand.`)
+    setTimeout(() => setCopyStatus(""), copied ? 1500 : 6000)
   }
 
   const saveAppearance = () => {

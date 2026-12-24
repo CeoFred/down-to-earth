@@ -8,6 +8,7 @@ if (window.location.pathname.endsWith('/projector.html')) {
 }
 
 contextBridge.exposeInMainWorld('timerAPI', {
+  copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
   start: (ms) => ipcRenderer.invoke('timer:start', ms),
   pause: () => ipcRenderer.invoke('timer:pause'),
   reset: () => ipcRenderer.invoke('timer:reset'),
