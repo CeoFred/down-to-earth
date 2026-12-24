@@ -49,6 +49,7 @@ type Props = {
   isOvertime: boolean
   overtimeMs: number
   autoAdvance: boolean
+  transitionSec: number
   defaultDelaySec: number
   defaultYellowSec: number
   defaultRedSec: number
@@ -57,9 +58,6 @@ type Props = {
   onPauseResume: () => void
   onRename: (title: string) => void
 }
-
-// Seconds between an item ending and the next one starting.
-const ADVANCE_SECONDS = 10
 
 // Pages opened over plain HTTP have no crypto.randomUUID.
 const newId = () => `item-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -108,7 +106,7 @@ export function Playlist(props: Props) {
   const upcoming = items.slice(isLive && activeIndex >= 0 ? activeIndex + 1 : 0)
   const secondsLeft =
     upcoming.reduce((sum, item) => sum + lengthOf(item) + delayOf(item), 0) +
-    (props.autoAdvance ? upcoming.length * ADVANCE_SECONDS : 0) +
+    (props.autoAdvance ? upcoming.length * props.transitionSec : 0) +
     (isLive && activeIndex >= 0 ? props.remainingMs / 1000 : 0)
   const endsAt =
     now === null ? "" : new Date(now + secondsLeft * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })

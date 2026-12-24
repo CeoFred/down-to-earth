@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import QRCode from "qrcode"
 import {
   ArrowClockwise,
-  ArrowsClockwise,
   BellRinging,
   Broadcast,
   Clock,
@@ -55,10 +54,12 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { Attention, defaultAttention, type AttentionFavorite, type AttentionOptions } from "@/components/attention"
 import { CommitInput } from "@/components/commit-input"
 import { DelayPicker } from "@/components/delay-picker"
 import { DurationInput } from "@/components/duration-input"
 import { Playlist, type PlaylistItem } from "@/components/playlist"
+import { defaultShow, ShowSettings, type Show } from "@/components/show-settings"
 import { Toaster, useToastState } from "@/components/toaster"
 import { UpdateBanner, UpdateCard } from "@/components/updates"
 import { playAlarm, stopAlarm, unlockAudio } from "@/lib/alarm"
@@ -144,6 +145,9 @@ type AppConfig = {
     autoAdvance: boolean
     startDelaySec?: number
     startBeep?: boolean
+    show?: Show
+    attention?: AttentionOptions
+    attentionFavorites?: AttentionFavorite[]
     ttsEnabled: boolean
     alarmSound: string
     readPlaylistTitle: boolean
@@ -179,6 +183,8 @@ type TimerState = {
   isRunning: boolean
   isPaused: boolean
   isStarting?: boolean
+  transition?: { totalMs: number; remainingMs: number; held: boolean; ended: boolean } | null
+  attention?: AttentionOptions | null
   startsInMs?: number
   isOvertime: boolean
   overtimeMs: number
@@ -207,7 +213,12 @@ type TimerApi = {
   resume: () => unknown
   reset: () => unknown
   seek?: (ms: number) => unknown
-  flash?: () => unknown
+  flash?: (options?: AttentionOptions) => unknown
+  stopFlash?: () => unknown
+  onFlash?: (cb: (options?: AttentionOptions & { stop?: boolean }) => void) => void
+  skipTransition?: () => unknown
+  toggleHold?: () => unknown
+  previewTransition?: () => unknown
   savePreset?: (preset: Preset) => unknown
   deletePreset?: (id: string) => unknown
   setTitle: (title: string) => unknown
@@ -472,7 +483,12 @@ function createRemoteTimerApi(): TimerApi | undefined {
     resume: () => socket.emit("timer:resume"),
     reset: () => socket.emit("timer:reset"),
     seek: (ms) => socket.emit("timer:seek", ms),
-    flash: () => socket.emit("timer:flash"),
+    flash: (options) => socket.emit("timer:flash", options),
+    stopFlash: () => socket.emit("timer:stopFlash"),
+    onFlash: (cb) => socket.on("timer:flash", cb as never),
+    skipTransition: () => socket.emit("timer:skipTransition"),
+    toggleHold: () => socket.emit("timer:toggleHold"),
+    previewTransition: () => socket.emit("timer:previewTransition"),
     savePreset: (preset) => request("timer:savePreset", preset),
     deletePreset: (id) => request("timer:deletePreset", id),
     setTitle: (title) => socket.emit("timer:setTitle", title),
@@ -582,6 +598,8 @@ export default function Page() {
   const [ndiStatus, setNdiStatus] = useState<NdiStatus | null>(null)
   const [muted, setMuted] = useState(false)
   const [lostConnection, setLostConnection] = useState(false)
+  const [attentionActive, setAttentionActive] = useState(false)
+  const attentionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const notificationPrefs = useToastState()
   const [qrDataUrl, setQrDataUrl] = useState("")
   const [authRequired, setAuthRequired] = useState(false)
@@ -652,6 +670,15 @@ export default function Page() {
     setAppearance(appearanceRef.current)
   }, [])
 
+  const trackAttention = useCallback((options?: (AttentionOptions & { stop?: boolean }) | null) => {
+    if (attentionTimerRef.current) clearTimeout(attentionTimerRef.current)
+    const active = Boolean(options && !options.stop)
+    setAttentionActive(active)
+    if (active && options?.durationSec) {
+      attentionTimerRef.current = setTimeout(() => setAttentionActive(false), options.durationSec * 1000)
+    }
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     let retry: ReturnType<typeof setTimeout> | undefined
@@ -684,6 +711,7 @@ export default function Page() {
       bridge.onDevicesUpdate?.(setDevices)
       bridge.onConnection?.((connected) => setLostConnection(!connected))
       bridge.onProjectorStatus?.(setProjectorStatus)
+      bridge.onFlash?.(trackAttention)
       bridge.onSpeak?.(speak)
       bridge.onNdiStatus?.(setNdiStatus)
       bridge.onFinished?.(() => {
@@ -691,6 +719,7 @@ export default function Page() {
         speak("Time is up")
       })
       bridge.getState().then((nextState) => {
+        trackAttention(nextState.attention)
         if (cancelled) return
         setState(nextState)
         if (nextState.projectorStatus) setProjectorStatus(nextState.projectorStatus)
@@ -710,7 +739,7 @@ export default function Page() {
       cancelled = true
       if (retry) clearTimeout(retry)
     }
-  }, [speak, followTimer, receiveAppearance])
+  }, [speak, followTimer, receiveAppearance, trackAttention])
 
   const startsIn = state.isStarting ? Math.ceil((state.startsInMs || 0) / 1000) : 0
   const displayTime = state.isOvertime ? `-${formatTime(state.overtimeMs)}` : formatTime(state.remainingMs)
@@ -961,6 +990,10 @@ export default function Page() {
     )
   }
 
+  const show = { ...defaultShow, ...config.settings.show }
+  const transition = state.transition
+  const upNext = playlist[activePlaylistIndex + 1]
+
   const updateFocusMode = (patch: Partial<NonNullable<AppConfig["settings"]["focusMode"]>>) => {
     changeSettings(
       {
@@ -1024,6 +1057,20 @@ export default function Page() {
           </div>
         )}
 
+        {transition && !transition.ended && (
+          <div role="status" aria-label="Transition" className="flex flex-wrap items-center justify-center gap-3 rounded-xl bg-primary px-4 py-3 text-base font-semibold text-primary-foreground">
+            <span>
+              {transition.held ? "Holding before" : "Up next:"} {upNext?.title} · {Math.ceil(transition.remainingMs / 1000)}s
+            </span>
+            <Button variant="secondary" onClick={() => api?.toggleHold?.()}>
+              {transition.held ? "Resume" : "Hold"}
+            </Button>
+            <Button variant="secondary" onClick={() => api?.skipTransition?.()}>
+              Start now
+            </Button>
+          </div>
+        )}
+
         <UpdateBanner />
 
         <Tabs defaultValue="timer" className="grid gap-4">
@@ -1043,9 +1090,15 @@ export default function Page() {
                   <CardTitle>Run Timer</CardTitle>
                   <CardDescription>Set a duration and send it to every connected display.</CardDescription>
                   <CardAction>
-                    <Button variant="outline" size="icon" onClick={() => api?.flash?.()} title="Flash projector">
-                      <Lightning />
-                    </Button>
+                    <Attention
+                      options={{ ...defaultAttention, ...config.settings.attention }}
+                      favorites={config.settings.attentionFavorites || []}
+                      active={attentionActive}
+                      onFire={(options) => api?.flash?.(options)}
+                      onStop={() => api?.stopFlash?.()}
+                      onChange={(attention) => changeSettings({ attention }, "Attention")}
+                      onFavorites={(attentionFavorites) => changeSettings({ attentionFavorites }, "Favorites")}
+                    />
                   </CardAction>
                 </CardHeader>
                 <CardContent className="grid gap-4">
@@ -1196,6 +1249,7 @@ export default function Page() {
               isOvertime={state.isOvertime}
               overtimeMs={state.overtimeMs}
               autoAdvance={config.settings.autoAdvance}
+              transitionSec={show.transitionSec}
               defaultDelaySec={config.settings.startDelaySec ?? 0}
               defaultYellowSec={Math.floor((config.settings.wrapUp.yellowMs || 60000) / 1000)}
               defaultRedSec={Math.floor((config.settings.wrapUp.redMs || 30000) / 1000)}
@@ -1204,6 +1258,16 @@ export default function Page() {
               onPauseResume={() => (state.isPaused ? api?.resume() : api?.pause())}
               onRename={(name) => api?.setTitle(name)}
             />
+            <div className="mt-4">
+              <ShowSettings
+                show={show}
+                autoAdvance={config.settings.autoAdvance}
+                isRunning={state.isRunning}
+                onAutoAdvance={(autoAdvance) => changeSettings({ autoAdvance })}
+                onChange={(patch) => changeSettings({ show: { ...show, ...patch } }, "Show settings")}
+                onPreview={() => api?.previewTransition?.()}
+              />
+            </div>
           </TabsContent>
 
           <TabsContent value="messages">
@@ -1635,12 +1699,6 @@ export default function Page() {
                   <CardDescription>Operational preferences shared with connected clients.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-4">
-                <VisibilityRow
-                  label="Auto-advance"
-                  icon={<ArrowsClockwise className="size-4" />}
-                  checked={config.settings.autoAdvance}
-                  onCheckedChange={(checked) => changeSettings({ autoAdvance: checked })}
-                />
                 <VisibilityRow
                   label="TTS announcements"
                   icon={<BellRinging className="size-4" />}
