@@ -272,28 +272,8 @@
         #stage.leaving { display: none; }
       }
 
-      /* ---- Rundown strip ---- */
-      #rundown {
-        position: fixed;
-        top: calc(env(safe-area-inset-top) + 1.5vh);
-        left: calc(env(safe-area-inset-left) + 2vw);
-        right: calc(env(safe-area-inset-right) + 2vw);
-        z-index: 900;
-        display: flex;
-        align-items: center;
-        gap: 1.5vw;
-        font-size: calc(2.6 * var(--uvh));
-        font-weight: 700;
-        color: rgba(255, 255, 255, 0.75);
-      }
-      #rundown[hidden], #attention[hidden] { display: none; }
-      #rundown-strip { flex: 1; display: flex; gap: 0.4vw; }
-      #rundown-strip i { flex: 1; height: 0.8vh; border-radius: 1vh; background: rgba(255, 255, 255, 0.15); }
-      #rundown-strip i.done { background: rgba(255, 255, 255, 0.5); }
-      #rundown-strip i.current { background: var(--bar-color); }
-      body.has-rundown .content-wrapper { padding-top: 7vh; }
-
       /* ---- Get Attention, whole screen ---- */
+      #attention[hidden] { display: none; }
       #attention { position: fixed; inset: 0; z-index: 3000; pointer-events: none; }
 
       @keyframes slide-up {
@@ -557,11 +537,6 @@
     <div id="backdrop-dim"></div>
     <div id="bg-layer"></div>
     <button id="enable-sound" type="button" hidden>Tap to allow sound</button>
-
-    <div id="rundown" hidden>
-      <span id="rundown-count"></span>
-      <div id="rundown-strip"></div>
-    </div>
 
     <div id="stage" aria-live="polite">
       <div id="stage-decor"></div>

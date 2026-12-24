@@ -1,4 +1,4 @@
-// The screen between playlist items, the rundown strip and Get Attention.
+// The screen between playlist items, and Get Attention.
 
 function createStage({ playBeep, fitText }) {
   const stage = document.getElementById('stage');
@@ -113,26 +113,6 @@ function createStage({ playBeep, fitText }) {
 
   const playClosing = (config) => run(config, 10000, true);
 
-  // "3 of 5" and a strip of segments while a playlist runs.
-  function renderRundown(config, index, visible) {
-    const playlist = config?.settings?.playlists || [];
-    const rundown = byId('rundown');
-    const on = visible && index >= 0 && index < playlist.length && playlist.length > 1;
-    const changed = document.body.classList.contains('has-rundown') !== on;
-    document.body.classList.toggle('has-rundown', on);
-    rundown.hidden = !on;
-
-    byId('rundown-count').textContent = on ? `${index + 1} of ${playlist.length}` : '';
-    const strip = byId('rundown-strip');
-    const count = on ? playlist.length : 0;
-    while (strip.children.length > count) strip.lastChild.remove();
-    while (strip.children.length < count) strip.appendChild(document.createElement('i'));
-    [...strip.children].forEach((segment, at) => {
-      segment.className = at < index ? 'done' : at === index ? 'current' : '';
-    });
-    return changed;
-  }
-
   /* ---- Get Attention ---- */
   let running = [];
   let stopTimer = null;
@@ -222,7 +202,6 @@ function createStage({ playBeep, fitText }) {
     isClosing: () => closing,
     stopPreview,
     isPreviewing: () => Boolean(preview),
-    renderRundown,
     refit,
     getAttention,
   };

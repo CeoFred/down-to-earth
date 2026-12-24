@@ -103,7 +103,7 @@ Replace the dialog and the always-open form rows with a compact rundown.
 - At the end of the show: closing message.
 
 **Projector during a playlist**
-- "3 of 5" with a segmented rundown strip, plus an optional "Next: …" line.
+- ~~"3 of 5" with a segmented rundown strip, plus an optional "Next: …" line.~~ Removed after testing: the projector shows no progress strip.
 
 **Transition screen**, a three-act sequence that scales to whatever duration is set:
 1. **Time's up.** The last digits burst into light, a shockwave ring crosses the screen and the message lands letter by letter.

@@ -260,7 +260,6 @@ window.addEventListener('DOMContentLoaded', async () => {
       showHadEnded = Boolean(showEnded);
       if (transition) stage.show(transition, config, currentPlaylistIndex);
       else if (!stage.isPreviewing()) stage.hide();
-      stage.renderRundown(config, currentPlaylistIndex ?? -1, !transition && !isStarting);
 
       if (isOvertime) {
         if (titleEl) titleEl.style.display = 'none';
