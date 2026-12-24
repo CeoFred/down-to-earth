@@ -231,7 +231,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
         // Auto-Advance High Fidelity Transition
         const isAutoAdvance = config?.settings?.autoAdvance;
-        const isTransitioning = isOvertime && isAutoAdvance && overtimeMs < 10000;
+        const isTransitioning = isOvertime && isAutoAdvance && currentPlaylistIndex >= 0 && overtimeMs < 10000;
         const nextIdx = (currentPlaylistIndex !== undefined ? currentPlaylistIndex : -1) + 1;
         const nextItem = config?.settings?.playlists?.[nextIdx];
 

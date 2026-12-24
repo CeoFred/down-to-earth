@@ -230,6 +230,35 @@ app.on('second-instance', () => {
   }
 });
 
+/* ---------------- PIN PRIVACY ---------------- */
+// Only authenticated controllers may see the security PIN.
+const CONTROLLER_ROOM = 'controllers';
+
+function getPublicConfig() {
+  const { securityPin, ...settings } = config.settings;
+  return { ...config, settings };
+}
+
+/* ---------------- PIN ATTEMPT LIMIT ---------------- */
+// A 4-digit PIN is guessable without a cap. The overall cap covers guessers who
+// switch addresses. Public tunnel visitors may all share one local address.
+const PIN_ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
+const MAX_PIN_FAILURES_PER_IP = 5;
+const MAX_PIN_FAILURES_TOTAL = 20;
+let pinFailures = []; // { ip, at }
+
+function getPinLockoutMs(ip) {
+  const now = Date.now();
+  pinFailures = pinFailures.filter(failure => now - failure.at < PIN_ATTEMPT_WINDOW_MS);
+  const fromIp = pinFailures.filter(failure => failure.ip === ip);
+
+  let blockingFailure = null;
+  if (fromIp.length >= MAX_PIN_FAILURES_PER_IP) blockingFailure = fromIp[0];
+  else if (pinFailures.length >= MAX_PIN_FAILURES_TOTAL) blockingFailure = pinFailures[0];
+
+  return blockingFailure ? blockingFailure.at + PIN_ATTEMPT_WINDOW_MS - now : 0;
+}
+
 /* ---------------- SERVER SETUP ---------------- */
 const preferredPort = 8321;
 const localIp = getLocalIpAddress();
@@ -281,7 +310,8 @@ function broadcastDevices() {
 }
 
 io.on('connection', (socket) => {
-  let authState = false;
+  const isController = () => socket.data.role === 'controller';
+  const getClientConfig = () => (isController() ? config : getPublicConfig());
 
   // 3. Registry Initial Entry (Visible even before login)
   const currentDevice = {
@@ -297,12 +327,12 @@ io.on('connection', (socket) => {
 
     socket.emit('timer:state', { 
       remainingMs, totalMs, isRunning, isOvertime, overtimeMs, isPaused, customTitle,
-      customNotes, config,
+      customNotes, config: getPublicConfig(),
       projectorStatus: getProjectorStatus() // Add initial hardware status
     });
 
     socket.on('timer:controlProjector', async (action, incomingData) => {
-      if (!authState) return socket.emit('auth:error', 'Authentication required');
+      if (!isController()) return socket.emit('auth:error', 'Authentication required');
       
       const data = incomingData || {};
       console.log(`[Remote] Projector Command: ${action}`, data);
@@ -375,17 +405,34 @@ io.on('connection', (socket) => {
     }
 
     // 3. Authentication — check if PIN is required for this client type
-    const isController = (clientType !== 'projector');
-    const pinRequired = isController
+    const role = clientType === 'projector' ? 'projector' : 'controller';
+    const pinRequired = role === 'controller'
       ? config.settings.requirePinController
       : config.settings.requirePinProjector;
 
-    const isSuccess = !pinRequired || (pin === config.settings.securityPin);
+    const ip = socket.handshake.address;
+    const lockoutMs = pinRequired ? getPinLockoutMs(ip) : 0;
+    const isSuccess = !lockoutMs && (!pinRequired || pin === config.settings.securityPin);
+    if (pinRequired && !lockoutMs && !isSuccess && pin) {
+      pinFailures.push({ ip, at: Date.now() });
+    }
+
     if (isSuccess) {
-      authState = true;
+      socket.data.role = role;
       socket.emit('registered', { success: true });
+      if (role === 'controller') {
+        socket.join(CONTROLLER_ROOM);
+        // State fetched before login had no PIN, so send the full config now.
+        socket.emit('timer:configUpdate', config);
+      } else {
+        socket.leave(CONTROLLER_ROOM);
+      }
     } else {
-      socket.emit('registered', { success: false, error: 'Invalid PIN' });
+      const minutes = Math.ceil(lockoutMs / 60000);
+      const error = lockoutMs
+        ? `Too many wrong PIN attempts. Try again in ${minutes} min.`
+        : 'Invalid PIN';
+      socket.emit('registered', { success: false, error });
     }
 
     // 4. Update Auth Status for Monitor
@@ -405,7 +452,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:start', (data) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     
     const ms = (typeof data === 'object' && data !== null) ? data.ms : data;
     const wrapUp = (typeof data === 'object' && data !== null) ? data.wrapUp : null;
@@ -426,27 +473,27 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:pause', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     pauseTimer();
   });
 
   socket.on('timer:resume', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     resumeTimer();
   });
 
   socket.on('timer:reset', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     resetTimer();
   });
 
   socket.on('timer:seek', (ms) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     seekTimer(ms);
   });
 
   socket.on('timer:setTitle', (title) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     customTitle = title || "";
     broadcast("timer:title", { title: customTitle });
   });
@@ -454,12 +501,12 @@ io.on('connection', (socket) => {
   socket.on('timer:getState', (callback) => {
     const state = { 
         remainingMs, totalMs, isRunning, isOvertime, overtimeMs, isPaused, customTitle,
-        customNotes, config,
+        customNotes, config: getClientConfig(),
         projectorStatus: getProjectorStatus(),
         currentPlaylistIndex,
         currentTitle: getRunningItemTitle(),
         activeWrapUp,
-        authRequired: !authState 
+        authRequired: !socket.data.role 
       };
 
     // 1. Support Socket.io Callback pattern (Modern)
@@ -472,21 +519,21 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:savePreset', (preset) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     config.customPresets.push(preset);
     saveConfig();
     broadcast('timer:configUpdate', config);
   });
 
   socket.on('timer:deletePreset', (id) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     config.customPresets = config.customPresets.filter(p => p.id !== id);
     saveConfig();
     broadcast('timer:configUpdate', config);
   });
 
   socket.on('timer:refreshPin', (callback) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     const newPin = refreshSecurityPin();
     if (typeof callback === 'function') callback(newPin);
   });
@@ -502,26 +549,29 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:flash', () => {
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     broadcast('timer:flash');
   });
 
   socket.on('timer:saveSettings', (settings) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     applySettingsUpdate(settings);
   });
 
   socket.on('timer:setNotes', (notes) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     setProjectorNotes(notes);
   });
 
   socket.on('timer:getDevices', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    // Controllers ask for this while still logging in. An auth:error here would
+    // make them discard the saved PIN, so ignore it; login broadcasts the list.
+    if (!isController()) return;
     socket.emit('timer:devicesUpdate', Array.from(remoteDevices.values()));
   });
 
   socket.on('timer:blockDevice', ({ socketId, deviceId }) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     if (deviceId && !config.settings.blockedDevices.includes(deviceId)) {
       config.settings.blockedDevices.push(deviceId);
       saveConfig();
@@ -536,7 +586,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:unblockDevice', (deviceId) => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     if (deviceId) {
       config.settings.blockedDevices = config.settings.blockedDevices.filter(id => id !== deviceId);
       saveConfig();
@@ -546,7 +596,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:startTunnel', async () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     if (activeTunnelProcess) {
       return socket.emit('timer:tunnelResult', { success: true, url: config.tunnelUrl });
     }
@@ -582,7 +632,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('timer:stopTunnel', () => {
-    if (!authState) return socket.emit('auth:error', 'Authentication required');
+    if (!isController()) return socket.emit('auth:error', 'Authentication required');
     if (activeTunnelProcess) {
       activeTunnelProcess.kill();
       activeTunnelProcess = null;
@@ -824,7 +874,8 @@ function broadcast(channel, data) {
   } else if (channel === 'timer:finished') {
     io.emit('timer:finished', data);
   } else if (channel === 'timer:configUpdate') {
-    io.emit('timer:configUpdate', data);
+    io.to(CONTROLLER_ROOM).emit('timer:configUpdate', data);
+    io.except(CONTROLLER_ROOM).emit('timer:configUpdate', getPublicConfig());
   } else if (channel === 'timer:notes') {
     io.emit('timer:notes', data);
   } else if (channel === 'timer:flash') {
@@ -920,14 +971,14 @@ function announcePlaylistItem(index) {
 function refreshSecurityPin() {
   const newPin = Math.floor(1000 + Math.random() * 9000).toString();
   config.settings.securityPin = newPin;
+  pinFailures = [];
   saveConfig();
 
   io.sockets.sockets.forEach((socket) => {
     const dev = remoteDevices.get(socket.id);
     if (!dev) return;
 
-    const isController = dev.clientType === 'controller';
-    const pinRequired = isController
+    const pinRequired = socket.data.role === 'controller'
       ? config.settings.requirePinController
       : config.settings.requirePinProjector;
 
@@ -999,7 +1050,8 @@ function runTimerInterval() {
       broadcast('timer:finished', {});
     }
 
-    if (isOvertime && config.settings.autoAdvance && overtimeMs >= 10000) {
+    // Only a playlist item has a "next". A manual timer keeps counting overtime.
+    if (isOvertime && config.settings.autoAdvance && currentPlaylistIndex >= 0 && overtimeMs >= 10000) {
       processAutoAdvance();
       return;
     }
