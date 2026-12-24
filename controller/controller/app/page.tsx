@@ -58,6 +58,7 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { UpdateBanner, UpdateCard } from "@/components/updates"
 import { playAlarm, stopAlarm, unlockAudio } from "@/lib/alarm"
 
 type Appearance = {
@@ -147,6 +148,7 @@ type AppConfig = {
     ttsEnabled: boolean
     alarmSound: string
     readPlaylistTitle: boolean
+    ndiEnabled?: boolean
     appearance: Appearance
     visibility: Visibility
     wrapUp: {
@@ -186,6 +188,15 @@ type TimerState = {
   currentPlaylistIndex?: number
   activeWrapUp?: AppConfig["settings"]["wrapUp"] | null
   projectorStatus?: ProjectorStatus
+  ndiStatus?: NdiStatus
+}
+
+type NdiStatus = {
+  enabled: boolean
+  sending: boolean
+  receivers: number
+  sourceName: string
+  error: string | null
 }
 
 type TimerApi = {
@@ -214,6 +225,7 @@ type TimerApi = {
   onDevicesUpdate?: (cb: (devices: RemoteDevice[]) => void) => void
   onProjectorStatus?: (cb: (status: ProjectorStatus) => void) => void
   onSpeak?: (cb: (data: SpeechPayload) => void) => void
+  onNdiStatus?: (cb: (status: NdiStatus) => void) => void
   controlProjector?: (action: string, data?: Record<string, unknown>) => unknown
   register?: (pin: string) => unknown
 }
@@ -502,6 +514,7 @@ function createRemoteTimerApi(): TimerApi | undefined {
     onDevicesUpdate: (cb) => socket.on("timer:devicesUpdate", cb as never),
     onProjectorStatus: (cb) => socket.on("timer:projectorStatus", cb as never),
     onSpeak: (cb) => socket.on("timer:speak", cb as never),
+    onNdiStatus: (cb) => socket.on("timer:ndiStatus", cb as never),
     controlProjector: (action, data) => socket.emit("timer:controlProjector", action, data),
     register: (pin) => {
       window.sessionStorage.setItem("production_pin", pin)
@@ -577,6 +590,7 @@ export default function Page() {
   const [milestonesDraft, setMilestonesDraft] = useState("")
   const [devices, setDevices] = useState<RemoteDevice[]>([])
   const [projectorStatus, setProjectorStatus] = useState<ProjectorStatus>({ active: false, displays: [] })
+  const [ndiStatus, setNdiStatus] = useState<NdiStatus | null>(null)
   const [muted, setMuted] = useState(false)
   const [copyStatus, setCopyStatus] = useState("")
   const [qrDataUrl, setQrDataUrl] = useState("")
@@ -671,6 +685,7 @@ export default function Page() {
       bridge.onDevicesUpdate?.(setDevices)
       bridge.onProjectorStatus?.(setProjectorStatus)
       bridge.onSpeak?.(speak)
+      bridge.onNdiStatus?.(setNdiStatus)
       bridge.onFinished?.(() => {
         if (!mutedRef.current) playAlarm(configRef.current.settings.alarmSound)
         speak("Time is up")
@@ -679,6 +694,7 @@ export default function Page() {
         if (cancelled) return
         setState(nextState)
         if (nextState.projectorStatus) setProjectorStatus(nextState.projectorStatus)
+        if (nextState.ndiStatus) setNdiStatus(nextState.ndiStatus)
         const nextConfig = nextState.config || defaultConfig
         setConfig(nextConfig)
         setAppearance({ ...defaultAppearance, ...nextConfig.settings.appearance })
@@ -1016,6 +1032,8 @@ export default function Page() {
             </div>
           </div>
         </header>
+
+        <UpdateBanner />
 
         <Tabs defaultValue="timer" className="grid gap-4">
           <TabsList className="grid w-full grid-cols-3 md:grid-cols-6 lg:w-fit">
@@ -1820,6 +1838,27 @@ export default function Page() {
                     </Button>
                   </div>
                   <Separator />
+                  <VisibilityRow
+                    label="NDI® output"
+                    icon={<Broadcast className="size-4" />}
+                    checked={Boolean(config.settings.ndiEnabled)}
+                    onCheckedChange={(checked) => {
+                      updateSettings({ ndiEnabled: checked })
+                      api?.saveSettings({ ndiEnabled: checked })
+                    }}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {ndiStatus?.error
+                      ? `NDI failed: ${ndiStatus.error}`
+                      : ndiStatus?.sending
+                        ? `Sending as "${ndiStatus.sourceName}" at 1080p30. Receivers connected: ${ndiStatus.receivers}.`
+                        : "Sends the projector picture (no audio) over your local network."}{" "}
+                    NDI® is a registered trademark of Vizrt NDI AB.{" "}
+                    <a className="underline" href="https://ndi.video" target="_blank" rel="noreferrer">
+                      ndi.video
+                    </a>
+                  </p>
+                  <Separator />
                   <div className="grid gap-2">
                     <VisibilityRow
                       label="Timer"
@@ -1903,6 +1942,7 @@ export default function Page() {
                   </div>
                 </CardContent>
               </Card>
+              <UpdateCard />
             </div>
           </TabsContent>
         </Tabs>

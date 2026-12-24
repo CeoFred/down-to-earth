@@ -1,0 +1,70 @@
+name: Release
+
+# Push a tag that matches the version in package.json (e.g. 1.2.0, no "v").
+# This builds both platforms into a DRAFT release; users see nothing until you publish it.
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            script: release:mac:universal
+          - os: windows-latest
+            script: release:win
+    runs-on: ${{ matrix.os }}
+    env:
+      # No Apple Developer ID yet: don't go looking for a certificate.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches package.json
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "$(node -p "require('./package.json').version")"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: controller/controller/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - run: npm ci
+      - run: pnpm install --frozen-lockfile
+        working-directory: controller/controller
+      - run: npm test
+      - run: npm run ${{ matrix.script }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest*.yml
+
+  draft-release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --generate-notes --title "Down to Earth $GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

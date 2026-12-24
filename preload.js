@@ -35,6 +35,15 @@ contextBridge.exposeInMainWorld('timerAPI', {
   flash: () => ipcRenderer.invoke('timer:flash'),
   onFlash: (cb) => ipcRenderer.on('timer:flash', () => cb()),
   onSpeak: (cb) => ipcRenderer.on('timer:speak', (_e, data) => cb(data)),
+  onNdiStatus: (cb) => ipcRenderer.on('timer:ndiStatus', (_e, data) => cb(data)),
   onProjectorStatus: (cb) => ipcRenderer.on('timer:projectorStatus', (_e, data) => cb(data)),
-  controlProjector: (action, data) => ipcRenderer.invoke('timer:controlProjector', action, data)
+  controlProjector: (action, data) => ipcRenderer.invoke('timer:controlProjector', action, data),
+  getUpdateState: () => ipcRenderer.invoke('updates:getState'),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
+  installUpdate: () => ipcRenderer.invoke('updates:install'),
+  onUpdateState: (cb) => {
+    const listener = (_e, data) => cb(data);
+    ipcRenderer.on('updates:state', listener);
+    return () => ipcRenderer.removeListener('updates:state', listener);
+  }
 });
