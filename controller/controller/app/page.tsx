@@ -132,6 +132,7 @@ type ProjectorStatus = {
   displayName?: string
   isExternal?: boolean
   isFullScreen?: boolean
+  onScreen?: boolean
   displayId?: number
   displays?: ProjectorDisplay[]
   allDisplays?: ProjectorDisplay[]
@@ -989,6 +990,20 @@ export default function Page() {
               <Badge variant={state.isRunning ? "default" : "secondary"}>
                 {state.isRunning ? "Running" : state.isPaused ? "Paused" : "Idle"}
               </Badge>
+              {projectorStatus.active && (
+                <Badge variant={projectorStatus.isExternal && projectorStatus.onScreen ? "outline" : "destructive"}>
+                  {!projectorStatus.onScreen
+                    ? "Projector hidden"
+                    : projectorStatus.isExternal
+                      ? "Projector on screen"
+                      : "Projector not on external display"}
+                </Badge>
+              )}
+              {projectorStatus.active && !projectorStatus.onScreen && (
+                <Button size="sm" variant="outline" onClick={() => api?.controlProjector?.("focus")}>
+                  Bring to front
+                </Button>
+              )}
             </div>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight">Down to Earth</h1>
             <p className="text-sm text-muted-foreground">Production timer controller</p>
@@ -1801,7 +1816,7 @@ export default function Page() {
                       Reload
                     </Button>
                     <Button variant="outline" disabled={!projectorStatus.active} onClick={() => api?.controlProjector?.("focus")}>
-                      Focus
+                      Bring to front
                     </Button>
                   </div>
                   <Separator />

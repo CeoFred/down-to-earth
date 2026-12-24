@@ -928,6 +928,7 @@ window.renderProjectorStatus = function(status) {
       pill.textContent = 'Projector: Off';
       pill.dataset.active = 'false';
       pill.dataset.external = 'false';
+      pill.dataset.hidden = 'false';
     }
     if (powerState) {
       powerState.textContent = 'OFFLINE';
@@ -948,7 +949,9 @@ window.renderProjectorStatus = function(status) {
   if (pill) {
     pill.dataset.active = 'true';
     pill.dataset.external = status.isExternal ? 'true' : 'false';
-    pill.textContent = `Proj: ${status.displayName || 'Connected'}`;
+    const state = !status.onScreen ? 'HIDDEN' : status.isExternal ? 'On screen' : 'Not on external display';
+    pill.textContent = `Proj: ${status.displayName || 'Connected'} · ${state}`;
+    pill.dataset.hidden = status.onScreen ? 'false' : 'true';
   }
 
   if (powerState) {
