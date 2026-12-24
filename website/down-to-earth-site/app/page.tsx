@@ -1,485 +1,277 @@
-import {
-  AppleLogo,
-  ArrowRight,
-  BellRinging,
-  Broadcast,
-  CalendarDots,
-  CheckCircle,
-  ClockCountdown,
-  DownloadSimple,
-  GlobeHemisphereWest,
-  LockKey,
-  MonitorPlay,
-  PlugsConnected,
-  Sparkle,
-  WindowsLogo,
-} from "@phosphor-icons/react/dist/ssr"
 import Image from "next/image"
 import Link from "next/link"
 
-import { SiteFooter, SiteHeader } from "@/components/site-chrome"
-import { Button } from "@/components/ui/button"
+import { DescentHeader } from "@/components/descent-header"
+import { FaqItem } from "@/components/faq-item"
+import { PlayableTimer } from "@/components/playable-timer"
+import { Clouds, Ground, Lander, Orbit } from "@/components/scenery"
+import { SiteFooter } from "@/components/site-chrome"
 import { downloads, version } from "@/lib/release"
 
-const screenshots = {
-  controller: {
-    src: "/product/controller.png",
-    width: 3382,
-    height: 2084,
-  },
-  projector: {
-    src: "/product/projector.png",
-    width: 3452,
-    height: 2160,
-  },
-}
+// data-seconds is the time on the header clock when a section reaches the top.
 
-const featureGroups: { title: string; icon: typeof AppleLogo; items: string[] }[] = [
+const warnings = [
   {
-    title: "Timer",
-    icon: ClockCountdown,
-    items: [
-      "Start, pause, resume, reset and drag through time",
-      "Quick presets and your own saved ones",
-      "Overtime counting once time is up",
-      "Hours, and a delayed start",
-    ],
+    mark: "01:00",
+    title: "Yellow warning",
+    text: "Set it to any number of seconds. The screen changes colour, and nobody has to wave from the back.",
   },
   {
-    title: "Playlist",
-    icon: Broadcast,
-    items: [
-      "A rundown of named items with their own times and notes",
-      "Auto-advance, or move on by hand",
-      "Paste a whole list, drag to reorder, duplicate",
-      "Transition screens and closing messages between items",
-    ],
+    mark: "00:30",
+    title: "Red warning",
+    text: "Add a flash if the speaker tends to miss it. Milestones can be sounded or spoken aloud.",
   },
   {
-    title: "Event countdown",
-    icon: CalendarDots,
-    items: [
-      "Count down to a date and time, such as New Year",
-      "Its own screen, separate from the main timer",
-      "Words above or below the numbers",
-      "Text, a picture or a video when it reaches zero",
-    ],
-  },
-  {
-    title: "Messages and cues",
-    icon: BellRinging,
-    items: [
-      "Live notes and a library of reusable stage messages",
-      "Yellow and red warnings, flashing, milestones",
-      "Alarm sound and spoken announcements",
-      "Attention effects, more alarm sounds and your own",
-    ],
-  },
-  {
-    title: "Appearance and displays",
-    icon: MonitorPlay,
-    items: [
-      "Size, colour and font for timer, title, notes and clock",
-      "Show or hide each part, or focus on one",
-      "Backgrounds with gradients and pictures",
-      "Text that fits any screen size",
-    ],
-  },
-  {
-    title: "Remote and streaming",
-    icon: GlobeHemisphereWest,
-    items: [
-      "Control from a phone, tablet or browser, with a PIN",
-      "Projector view in a browser, device blocking, public tunnel",
-      "QR codes to connect, and remembered sign-in",
-      "NDI® output for vision mixers and streaming software",
-      "Update notices inside the app",
-    ],
+    mark: "Wrap up",
+    title: "A quiet word",
+    text: "Send a note to the stage screen, or pick one from your saved messages.",
   },
 ]
 
-const workflow = [
+const builds = [
   {
-    step: "Open the desktop app on the production computer.",
-    detail: "It serves the controller and the projector, and saves your settings.",
+    ...downloads.mac,
+    title: "Download for macOS",
+    summary: "Apple Silicon and Intel",
   },
   {
-    step: "Send the projector window to the room display.",
-    detail: "Open it, choose the screen and make it full screen.",
-  },
-  {
-    step: "Share the controller link with trusted operators.",
-    detail: "Other devices enter a PIN, and you can block any of them.",
-  },
-  {
-    step: "Start a timer or run your playlist.",
-    detail: "Titles, notes, warnings and messages stay in step on every display.",
+    ...downloads.windows,
+    title: "Download for Windows",
+    summary: "64-bit installer",
   },
 ]
-
-const specs = [
-  ["Platforms", "macOS universal (Apple Silicon and Intel), Windows x64"],
-  ["Current version", version],
-  ["Display modes", "Countdown, overtime, clock, title, notes, progress bar, focus mode"],
-  ["Remote access", "Local network controller, optional tunnel, PIN protection, device blocking"],
-  ["Best fit", "Church services, conferences, rehearsals, live rooms, streaming teams, event production"],
-]
-
-const faqs = [
-  {
-    question: "Does the projector need internet?",
-    answer:
-      "No. Local projector and controller workflows run on the host machine and local network. Internet is only needed for optional public tunnel sharing.",
-  },
-  {
-    question: "Can multiple people control the timer?",
-    answer:
-      "Yes. Remote controllers can connect from phones, tablets, and browsers. The host can require a PIN and block devices when needed.",
-  },
-  {
-    question: "What should Mac users download?",
-    answer:
-      "The universal build. It runs on both Apple Silicon and Intel Macs. Open the disk image and drag the app to Applications.",
-  },
-  {
-    question: "Is this build signed?",
-    answer:
-      "Not yet, so your computer may warn you. On Windows choose More info, then Run anyway. On macOS allow it under System Settings, Privacy & Security.",
-  },
-]
-
-function PlatformDownload({
-  icon: Icon,
-  title,
-  detail,
-  size,
-  href,
-  primary,
-}: {
-  icon: typeof AppleLogo
-  title: string
-  detail: string
-  size: string
-  href: string
-  primary?: boolean
-}) {
-  return (
-    <div className="flex min-h-56 flex-col justify-between rounded-lg border bg-card p-5 shadow-sm">
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex size-11 items-center justify-center rounded-md bg-secondary">
-            <Icon className="size-6" weight="duotone" />
-          </div>
-          <span className="rounded-md border px-2 py-1 text-xs font-medium text-muted-foreground">
-            {size}
-          </span>
-        </div>
-        <div>
-          <h3 className="text-xl font-semibold tracking-tight">{title}</h3>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p>
-        </div>
-      </div>
-      <Button asChild className="mt-6 h-11 w-full" variant={primary ? "default" : "outline"}>
-        <a href={href}>
-          <DownloadSimple className="size-4" weight="bold" />
-          Download
-        </a>
-      </Button>
-    </div>
-  )
-}
 
 export default function Page() {
   return (
-    <main className="min-h-svh bg-background text-foreground">
-      <SiteHeader />
-
-      <section
-        id="top"
-        className="relative isolate overflow-hidden border-b bg-[#050604] text-white"
-      >
-        <Image
-          src={screenshots.projector.src}
-          alt=""
-          aria-hidden="true"
-          fill
-          priority
-          sizes="100vw"
-          className="absolute inset-0 z-[-2] object-cover opacity-70"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 z-[-1] bg-[linear-gradient(90deg,rgba(0,0,0,0.94)_0%,rgba(0,0,0,0.82)_42%,rgba(0,0,0,0.48)_76%,rgba(0,0,0,0.28)_100%)]"
-        />
-        <div className="mx-auto flex min-h-[calc(88svh-4rem)] w-full max-w-7xl items-center px-4 py-16 lg:px-6">
-          <div className="max-w-3xl space-y-8">
-            <div className="inline-flex items-center gap-2 rounded-md border border-white/20 bg-white/10 px-3 py-1 text-sm text-white/75 backdrop-blur">
-              <Sparkle className="size-4 text-[#8b6b2f]" weight="fill" />
-              Version {version} for production teams
-            </div>
-            <div className="space-y-5">
-              <h1 className="text-5xl font-semibold tracking-tight text-balance sm:text-6xl lg:text-7xl">
-                Down to Earth
+    <>
+      <DescentHeader />
+      <main>
+        <section
+          data-seconds="600"
+          className="relative overflow-hidden bg-linear-to-b from-space to-[#0e1a45] text-white sm:min-h-[max(860px,60vw)]"
+        >
+          <Orbit className="absolute inset-0 size-full" />
+          <div className="relative mx-auto flex max-w-[1240px] flex-wrap items-start justify-between gap-8 px-5 pt-[clamp(3rem,7vw,5.5rem)] pb-14">
+            <div className="max-w-[700px] flex-[1_1_520px]">
+              <h1 className="text-[clamp(2.75rem,7vw,5.75rem)] leading-none font-bold tracking-[-0.025em] text-balance">
+                Bring every talk in to land
               </h1>
-              <p className="max-w-2xl text-lg leading-8 text-white/72 sm:text-xl">
-                A calm, reliable countdown and projector controller for live rooms that need timing,
-                titles, notes, reminders, and remote operation without drama.
+              <p className="mt-6 max-w-[34em] text-xl text-[#dbe4ff]">
+                Down to Earth is a countdown timer for stages. The room sees one
+                clear clock. You run it from the desk, or from the phone in your
+                hand.
+              </p>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <a
+                  href={downloads.mac.href}
+                  className="rounded-xl bg-cream px-6 py-3.5 font-semibold text-ink hover:bg-white"
+                >
+                  Download for macOS
+                </a>
+                <a
+                  href={downloads.windows.href}
+                  className="rounded-xl bg-[#1b2a62] px-6 py-3.5 font-semibold hover:bg-[#27397c]"
+                >
+                  Download for Windows
+                </a>
+              </div>
+              <p className="mt-5 text-base text-[#dbe4ff]">
+                Ten minutes on the clock. Scroll to spend them.
               </p>
             </div>
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <Button asChild className="h-12 px-5 text-base">
-                <a href={downloads.mac.href}>
-                  <AppleLogo className="size-5" weight="fill" />
-                  Download macOS
-                </a>
-              </Button>
-              <Button
-                asChild
-                className="h-12 border-white/25 bg-white/5 px-5 text-base text-white hover:bg-white/10 hover:text-white"
-                variant="outline"
+            <Lander className="sway mx-auto w-[min(260px,56vw)] flex-none" />
+          </div>
+        </section>
+
+        <section
+          id="try"
+          data-seconds="480"
+          className="relative overflow-hidden bg-linear-to-b from-[#1f4c8f] to-[#2a62a8] px-5 py-[clamp(5.5rem,8vw,7rem)] text-white"
+        >
+          <PlayableTimer />
+        </section>
+
+        <section
+          data-seconds="300"
+          className="overflow-hidden bg-linear-to-b from-[#2a62a8] to-[#3a76b8] px-5 py-[clamp(5rem,8vw,7rem)] text-white"
+        >
+          <div className="mx-auto max-w-[1200px]">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(420px,100%),1fr))] items-end gap-x-14 gap-y-5">
+              <h2 className="title">
+                From up here you can see the whole programme
+              </h2>
+              <p className="text-xl">
+                Paste your running order, one item per line. Drag to reorder it
+                and give items their own notes. Then let it advance by itself,
+                or move on by hand.
+              </p>
+            </div>
+            <Image
+              src="/product/playlist.webp"
+              alt="The Playlist tab with five items. Talk is running with 18 minutes 23 seconds left, and Questions is next."
+              width={1800}
+              height={1220}
+              className="mt-12 h-auto w-full rounded-2xl shadow-[20px_28px_0_rgba(7,11,28,0.28)]"
+            />
+            <p className="mt-12 max-w-[42em]">
+              Between items the room gets a transition screen, and a closing
+              message at the end of the show.
+            </p>
+          </div>
+        </section>
+
+        <section
+          data-seconds="160"
+          className="relative overflow-hidden bg-linear-to-b from-[#3a76b8] via-[#8fc4ea] via-35% to-[#a9d3f2] px-5 py-[clamp(5rem,9vw,8rem)] text-[#0b1c3a]"
+        >
+          <Clouds className="drift absolute inset-0 size-full" />
+          <div className="relative mx-auto grid max-w-[1200px] grid-cols-[repeat(auto-fit,minmax(min(420px,100%),1fr))] items-center gap-14">
+            <div className="mx-auto w-[300px] max-w-full rounded-[46px] bg-ink p-3 shadow-[18px_26px_0_rgba(11,28,58,0.22)]">
+              <Image
+                src="/product/phone.webp"
+                alt="The controller on a phone, with the timer running at 18 minutes 10 seconds"
+                width={780}
+                height={1600}
+                className="h-auto w-full rounded-[34px]"
+              />
+            </div>
+            <div>
+              <h2 className="title">Leave the desk. Keep the controls.</h2>
+              <p className="mt-5 text-xl">
+                Scan a QR code and any phone, tablet or browser on the Wi-Fi
+                becomes a controller. A PIN keeps everyone else out, and you can
+                block a device at any time.
+              </p>
+              <p className="mt-4">
+                The timer needs no internet. Only the optional public link does,
+                for operators outside your network.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section
+          data-seconds="60"
+          className="overflow-hidden bg-linear-to-b from-[#a9d3f2] via-[#f6cf7a] via-40% to-[#ef9a4d] px-5 py-[clamp(5.5rem,9vw,8rem)] text-[#2a1604]"
+        >
+          <div className="mx-auto max-w-[1200px]">
+            <h2 className="title max-w-[15em]">
+              One minute out, the light changes
+            </h2>
+            <Image
+              src="/product/projector-red.webp"
+              alt="The projector screen in its red warning. Talk, 43 seconds left, and the message: Two more questions, then wrap up."
+              width={1920}
+              height={804}
+              className="mt-10 h-auto w-full rounded-2xl"
+            />
+            <div className="mt-12 grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-10">
+              {warnings.map(({ mark, title, text }) => (
+                <div key={mark}>
+                  <p className="text-6xl leading-none font-bold tabular-nums">
+                    {mark}
+                  </p>
+                  <h3 className="mt-4 text-2xl font-semibold">{title}</h3>
+                  <p className="mt-1">{text}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="downloads"
+          data-seconds="0"
+          className="overflow-hidden bg-linear-to-b from-[#ef9a4d] to-[#c9502f] text-white"
+        >
+          <Ground className="block h-[clamp(320px,44vw,620px)] w-full" />
+          <div className="bg-grass px-5 pt-6 pb-[clamp(4rem,9vw,7rem)]">
+            <div className="mx-auto max-w-[1200px]">
+              <h2 className="text-[clamp(2.75rem,6vw,5rem)] leading-none font-bold tracking-[-0.025em]">
+                Touchdown
+              </h2>
+              <p className="mt-4 max-w-[32em] text-xl">
+                Install version {version}, open the projector window on the
+                second screen, and press Start.
+              </p>
+              <div className="mt-8 grid grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))] gap-4">
+                {builds.map(({ title, summary, size, href }) => (
+                  <a
+                    key={href}
+                    href={href}
+                    className="rounded-2xl bg-cream px-7 py-6 text-ink hover:bg-white"
+                  >
+                    <strong className="block text-[1.75rem] leading-tight font-bold">
+                      {title}
+                    </strong>
+                    {summary}, {size}
+                  </a>
+                ))}
+              </div>
+              <p className="mt-5 max-w-[46em]">
+                The build is not signed yet, so your computer may warn you. On
+                Windows choose More info, then Run anyway. On macOS allow it
+                under System Settings, Privacy &amp; Security.
+              </p>
+              <Link
+                href="/how-to"
+                className="mt-6 inline-block rounded-xl bg-[#2f3d1c] px-6 py-3.5 font-semibold hover:bg-[#26321a]"
               >
-                <a href={downloads.windows.href}>
-                  <WindowsLogo className="size-5" weight="fill" />
-                  Download Windows
-                </a>
-              </Button>
-            </div>
-            <div className="grid max-w-2xl gap-3 text-sm text-white/70 sm:grid-cols-3">
-              <div className="flex items-center gap-2">
-                <CheckCircle className="size-4 text-[#6dbe78]" weight="fill" />
-                Local-first
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle className="size-4 text-[#6dbe78]" weight="fill" />
-                Remote PIN control
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle className="size-4 text-[#6dbe78]" weight="fill" />
-                Stage projector ready
-              </div>
+                Read the how-to guides
+              </Link>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section id="preview" className="border-b py-16 sm:py-20">
-        <div className="mx-auto max-w-7xl px-4 lg:px-6">
-          <div className="grid gap-6 lg:grid-cols-[0.82fr_1.18fr] lg:items-end">
+        <section
+          id="faq"
+          data-seconds="-90"
+          className="bg-linear-to-b from-[#5a3b22] to-bedrock px-5 pt-[clamp(5rem,8vw,7rem)] pb-16 text-white"
+        >
+          <div className="mx-auto grid max-w-[1200px] grid-cols-[repeat(auto-fit,minmax(min(420px,100%),1fr))] gap-14">
             <div>
-              <p className="text-sm font-medium text-[#8b6b2f]">Real app preview</p>
-              <h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-                A focused controller for operators, a bold display for the room.
-              </h2>
-            </div>
-            <p className="text-sm leading-7 text-muted-foreground">
-              The controller keeps timing, rundown, messages, appearance, output, and settings close
-              at hand. The projector strips everything back to what the room needs to see: title,
-              timer, clock, and progress.
-            </p>
-          </div>
-
-          <div className="mt-10 grid gap-5 lg:grid-cols-[1.25fr_0.75fr]">
-            <figure className="rounded-lg border bg-card p-3 shadow-sm">
-              <div className="flex items-center justify-between gap-3 px-2 pb-3 pt-1">
-                <figcaption>
-                  <h3 className="font-semibold">Controller</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    The main production surface for timer, playlist, messages, appearance, and output.
-                  </p>
-                </figcaption>
-                <span className="hidden rounded-md border px-2 py-1 text-xs font-medium text-muted-foreground sm:inline-flex">
-                  Operator view
-                </span>
-              </div>
-              <Image
-                src={screenshots.controller.src}
-                alt="Down to Earth controller showing timer controls, rundown, quick presets, and live status."
-                width={screenshots.controller.width}
-                height={screenshots.controller.height}
-                sizes="(min-width: 1024px) 58vw, 100vw"
-                className="aspect-[3382/2084] w-full rounded-md object-cover"
-              />
-            </figure>
-
-            <figure className="rounded-lg border bg-card p-3 shadow-sm">
-              <div className="flex items-center justify-between gap-3 px-2 pb-3 pt-1">
-                <figcaption>
-                  <h3 className="font-semibold">Projector</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    High-contrast stage output with timer, current title, clock, and progress bar.
-                  </p>
-                </figcaption>
-                <span className="hidden rounded-md border px-2 py-1 text-xs font-medium text-muted-foreground sm:inline-flex">
-                  Stage view
-                </span>
-              </div>
-              <Image
-                src={screenshots.projector.src}
-                alt="Down to Earth projector display showing an introduction title, large countdown timer, current clock, and progress bar."
-                width={screenshots.projector.width}
-                height={screenshots.projector.height}
-                sizes="(min-width: 1024px) 34vw, 100vw"
-                className="aspect-[3452/2160] w-full rounded-md object-cover"
-              />
-            </figure>
-          </div>
-        </div>
-      </section>
-
-      <section id="features" className="border-b py-16 sm:py-20">
-        <div className="mx-auto max-w-7xl px-4 lg:px-6">
-          <div className="max-w-2xl">
-            <p className="text-sm font-medium text-[#6f7f4c]">Built for live operation</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-              Everything the room needs, visible when it matters.
-            </h2>
-          </div>
-          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {featureGroups.map((group) => (
-              <article key={group.title} className="rounded-lg border bg-card p-5 shadow-sm">
-                <group.icon className="size-7 text-[#50633d]" weight="duotone" />
-                <h3 className="mt-5 text-lg font-semibold">{group.title}</h3>
-                <ul className="mt-3 grid gap-2 text-sm leading-6 text-muted-foreground">
-                  {group.items.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </article>
-            ))}
-          </div>
-          <Button asChild variant="outline" className="mt-8 h-11 px-5">
-            <Link href="/how-to">
-              How to use every feature
-              <ArrowRight className="size-4" weight="bold" />
-            </Link>
-          </Button>
-        </div>
-      </section>
-
-      <section id="workflow" className="border-b py-16 sm:py-20">
-        <div className="mx-auto grid max-w-7xl gap-10 px-4 lg:grid-cols-[0.8fr_1.2fr] lg:px-6">
-          <div>
-            <p className="text-sm font-medium text-[#8b6b2f]">Simple setup</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-              From closed laptop to live projector in minutes.
-            </h2>
-            <p className="mt-4 text-sm leading-7 text-muted-foreground">
-              Down to Earth keeps the control surface organized for repeated use: start the desktop app,
-              open the stage display, share control only when needed, and operate the rundown from one place.
-            </p>
-          </div>
-          <div className="grid gap-3">
-            {workflow.map(({ step, detail }, index) => (
-              <div key={step} className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-[48px_1fr]">
-                <div className="flex size-12 items-center justify-center rounded-md bg-secondary font-semibold">
-                  {index + 1}
-                </div>
-                <div>
-                  <h3 className="font-medium">{step}</h3>
-                  <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section id="downloads" className="border-b bg-secondary/40 py-16 sm:py-20">
-        <div className="mx-auto max-w-7xl px-4 lg:px-6">
-          <div className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:items-end">
-            <div>
-              <p className="text-sm font-medium text-[#50633d]">GitHub release downloads</p>
-              <h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-                Choose your platform and install.
-              </h2>
-              <p className="mt-4 text-sm leading-7 text-muted-foreground">
-                Downloads come from the {version} release on GitHub. One macOS build covers both Apple
-                Silicon and Intel Macs.
+              <h2 className="title">You&apos;re in overtime</h2>
+              <p className="mt-5 text-xl">
+                So the clock turns red and counts up, the way it does on stage.
+                While you&apos;re down here:
               </p>
+              <ul className="mt-5 grid gap-3.5">
+                <li>
+                  <strong>Event countdown.</strong> Count to a date such as New
+                  Year on its own screen, then show text, a picture or a video.
+                </li>
+                <li>
+                  <strong>NDI® output.</strong> Send the clock to a vision mixer
+                  or streaming software over the network.
+                </li>
+                <li>
+                  <strong>Your look.</strong> Change size, colour, font and
+                  background, and hide what you don&apos;t need.
+                </li>
+              </ul>
             </div>
-            <div className="grid gap-4 md:grid-cols-2">
-              <PlatformDownload
-                icon={AppleLogo}
-                title={downloads.mac.label}
-                detail={downloads.mac.detail}
-                size={downloads.mac.size}
-                href={downloads.mac.href}
-                primary
-              />
-              <PlatformDownload
-                icon={WindowsLogo}
-                title={downloads.windows.label}
-                detail={downloads.windows.detail}
-                size={downloads.windows.size}
-                href={downloads.windows.href}
-                primary
-              />
+            <div>
+              <FaqItem question="Does the projector need internet?">
+                No. The projector and controllers run on the host computer and
+                your local network. Only public link sharing needs internet.
+              </FaqItem>
+              <FaqItem question="Can several people control the timer?">
+                Yes. They can join from phones, tablets and browsers. You can
+                require a PIN and block any device.
+              </FaqItem>
+              <FaqItem question="What should Mac users download?">
+                The universal build. It runs on Apple Silicon and Intel Macs.
+                Open the disk image and drag the app to Applications.
+              </FaqItem>
             </div>
           </div>
-        </div>
-      </section>
-
-      <section className="border-b py-16 sm:py-20">
-        <div className="mx-auto grid max-w-7xl gap-10 px-4 lg:grid-cols-[1fr_1fr] lg:px-6">
-          <div>
-            <p className="text-sm font-medium text-[#8b6b2f]">Release details</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-tight">What is included.</h2>
-          </div>
-          <div className="overflow-hidden rounded-lg border bg-card">
-            {specs.map(([label, value]) => (
-              <div key={label} className="grid gap-2 border-b p-4 last:border-b-0 sm:grid-cols-[180px_1fr]">
-                <div className="text-sm font-medium">{label}</div>
-                <div className="text-sm leading-6 text-muted-foreground">{value}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="border-b py-16 sm:py-20">
-        <div className="mx-auto grid max-w-7xl gap-4 px-4 md:grid-cols-3 lg:px-6">
-          <div className="rounded-lg border bg-card p-5">
-            <LockKey className="size-7 text-[#50633d]" weight="duotone" />
-            <h3 className="mt-4 text-lg font-semibold">PIN-protected remotes</h3>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Keep casual network visitors out while allowing trusted operators to join from their own device.
-            </p>
-          </div>
-          <div className="rounded-lg border bg-card p-5">
-            <PlugsConnected className="size-7 text-[#50633d]" weight="duotone" />
-            <h3 className="mt-4 text-lg font-semibold">Network-aware control</h3>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Controller and projector links, the PIN and the optional public tunnel stay in one place.
-            </p>
-          </div>
-          <div className="rounded-lg border bg-card p-5">
-            <ArrowRight className="size-7 text-[#50633d]" weight="duotone" />
-            <h3 className="mt-4 text-lg font-semibold">Operator-safe actions</h3>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Reset, pause, next item, visibility, notes, and projector controls are separated clearly for show conditions.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section id="faq" className="py-16 sm:py-20">
-        <div className="mx-auto max-w-7xl px-4 lg:px-6">
-          <div className="max-w-2xl">
-            <p className="text-sm font-medium text-[#50633d]">Questions</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-tight">Before you install.</h2>
-          </div>
-          <div className="mt-10 grid gap-4 lg:grid-cols-2">
-            {faqs.map((item) => (
-              <article key={item.question} className="rounded-lg border bg-card p-5">
-                <h3 className="font-semibold">{item.question}</h3>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">{item.answer}</p>
-              </article>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <SiteFooter />
-    </main>
+        </section>
+      </main>
+      <SiteFooter>
+        <a href="#" className="py-2 underline-offset-4 hover:underline">
+          Back to orbit
+        </a>
+      </SiteFooter>
+    </>
   )
 }

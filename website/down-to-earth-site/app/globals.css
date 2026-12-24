@@ -1,132 +1,135 @@
 @import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
-
-@custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: var(--font-site-sans);
-    --font-sans: var(--font-site-sans);
-    --font-mono: var(--font-site-mono);
-    --color-sidebar-ring: var(--sidebar-ring);
-    --color-sidebar-border: var(--sidebar-border);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-    --color-sidebar-primary: var(--sidebar-primary);
-    --color-sidebar-foreground: var(--sidebar-foreground);
-    --color-sidebar: var(--sidebar);
-    --color-chart-5: var(--chart-5);
-    --color-chart-4: var(--chart-4);
-    --color-chart-3: var(--chart-3);
-    --color-chart-2: var(--chart-2);
-    --color-chart-1: var(--chart-1);
-    --color-ring: var(--ring);
-    --color-input: var(--input);
-    --color-border: var(--border);
-    --color-destructive: var(--destructive);
-    --color-accent-foreground: var(--accent-foreground);
-    --color-accent: var(--accent);
-    --color-muted-foreground: var(--muted-foreground);
-    --color-muted: var(--muted);
-    --color-secondary-foreground: var(--secondary-foreground);
-    --color-secondary: var(--secondary);
-    --color-primary-foreground: var(--primary-foreground);
-    --color-primary: var(--primary);
-    --color-popover-foreground: var(--popover-foreground);
-    --color-popover: var(--popover);
-    --color-card-foreground: var(--card-foreground);
-    --color-card: var(--card);
-    --color-foreground: var(--foreground);
-    --color-background: var(--background);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
-}
+  --font-sans: var(--font-outfit), "Avenir Next", ui-sans-serif, system-ui, sans-serif;
 
-:root {
-    --font-site-sans: "Outfit", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --font-site-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.153 0.006 107.1);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.153 0.006 107.1);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.153 0.006 107.1);
-    --primary: oklch(0.228 0.013 107.4);
-    --primary-foreground: oklch(0.988 0.003 106.5);
-    --secondary: oklch(0.966 0.005 106.5);
-    --secondary-foreground: oklch(0.228 0.013 107.4);
-    --muted: oklch(0.966 0.005 106.5);
-    --muted-foreground: oklch(0.58 0.031 107.3);
-    --accent: oklch(0.228 0.013 107.4);
-    --accent-foreground: oklch(0.988 0.003 106.5);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.93 0.007 106.5);
-    --input: oklch(0.93 0.007 106.5);
-    --ring: oklch(0.737 0.021 106.9);
-    --chart-1: oklch(0.88 0.011 106.6);
-    --chart-2: oklch(0.58 0.031 107.3);
-    --chart-3: oklch(0.466 0.025 107.3);
-    --chart-4: oklch(0.394 0.023 107.4);
-    --chart-5: oklch(0.286 0.016 107.4);
-    --radius: 0.45rem;
-    --sidebar: oklch(0.988 0.003 106.5);
-    --sidebar-foreground: oklch(0.153 0.006 107.1);
-    --sidebar-primary: oklch(0.228 0.013 107.4);
-    --sidebar-primary-foreground: oklch(0.988 0.003 106.5);
-    --sidebar-accent: oklch(0.966 0.005 106.5);
-    --sidebar-accent-foreground: oklch(0.228 0.013 107.4);
-    --sidebar-border: oklch(0.93 0.007 106.5);
-    --sidebar-ring: oklch(0.737 0.021 106.9);
-}
+  /* The descent, top to bottom. */
+  --color-space: #070b1c;
+  --color-grass: #46562a;
+  --color-bedrock: #2b1a10;
 
-.dark {
-    --background: oklch(0.153 0.006 107.1);
-    --foreground: oklch(0.988 0.003 106.5);
-    --card: oklch(0.228 0.013 107.4);
-    --card-foreground: oklch(0.988 0.003 106.5);
-    --popover: oklch(0.228 0.013 107.4);
-    --popover-foreground: oklch(0.988 0.003 106.5);
-    --primary: oklch(0.93 0.007 106.5);
-    --primary-foreground: oklch(0.228 0.013 107.4);
-    --secondary: oklch(0.286 0.016 107.4);
-    --secondary-foreground: oklch(0.988 0.003 106.5);
-    --muted: oklch(0.286 0.016 107.4);
-    --muted-foreground: oklch(0.737 0.021 106.9);
-    --accent: oklch(0.93 0.007 106.5);
-    --accent-foreground: oklch(0.228 0.013 107.4);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.58 0.031 107.3);
-    --chart-1: oklch(0.88 0.011 106.6);
-    --chart-2: oklch(0.58 0.031 107.3);
-    --chart-3: oklch(0.466 0.025 107.3);
-    --chart-4: oklch(0.394 0.023 107.4);
-    --chart-5: oklch(0.286 0.016 107.4);
-    --sidebar: oklch(0.228 0.013 107.4);
-    --sidebar-foreground: oklch(0.988 0.003 106.5);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.988 0.003 106.5);
-    --sidebar-accent: oklch(0.286 0.016 107.4);
-    --sidebar-accent-foreground: oklch(0.988 0.003 106.5);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.58 0.031 107.3);
+  /* From the app icon. */
+  --color-cream: #f4ead6;
+  --color-sand: #e3b873;
+  --color-clay: #ead9c2;
+  --color-ink: #14180f;
+
+  /* Timer states and controls. */
+  --color-go: #5ec269;
+  --color-warn: #f2c14e;
+  --color-stop: #e2524a;
+  --color-alarm: #ff7b6b;
+  --color-key: #363b2f;
+  --color-key-hover: #474d3e;
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
-    }
-  body {
-    @apply bg-background text-foreground;
-    }
   html {
-    @apply font-sans;
-    }
+    background: var(--color-space);
+  }
+  /* Only after a click. Smooth scrolling during load leaves /#faq links at the top. */
+  html:focus-within {
+    scroll-behavior: smooth;
+  }
+  body {
+    font-size: 1.125rem;
+    line-height: 1.55;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-warn);
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  .title {
+    font-size: clamp(2.1rem, 4.8vw, 3.75rem);
+    line-height: 1.05;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  /* The sky behind the playable timer, faded so it joins the sections around it. */
+  .sky-tint {
+    position: absolute;
+    inset: 0;
+    transition: opacity 0.9s;
+    mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent);
+  }
+
+  /* The page scrubber. Its thumb is the hourglass capsule. */
+  .capsule-slider {
+    --thumb: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 126'%3E%3Crect width='96' height='126' rx='24' fill='%23f4ead6'/%3E%3Cpath d='M22 16H74C76 40 54 50 52 63C54 76 76 86 74 110H22C20 86 42 76 44 63C42 50 20 40 22 16Z' fill='%238d7a55'/%3E%3Cpath d='M28 36C38 30 58 42 68 34C64 48 52 52 48 64C44 52 32 48 28 36Z' fill='%23e0ad63'/%3E%3Cpath d='M23 110C24 90 36 84 48 78C60 84 72 90 73 110Z' fill='%2355703a'/%3E%3C/svg%3E");
+    appearance: none;
+    height: 44px;
+    background: linear-gradient(#4a5278, #4a5278) center / 100% 4px no-repeat;
+    cursor: grab;
+  }
+  .capsule-slider:active {
+    cursor: grabbing;
+  }
+  .capsule-slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 27px;
+    height: 36px;
+    background: var(--thumb) center / contain no-repeat;
+  }
+  .capsule-slider::-moz-range-thumb {
+    width: 27px;
+    height: 36px;
+    border: 0;
+    border-radius: 0;
+    background: var(--thumb) center / contain no-repeat;
+  }
+
+  .drift {
+    animation: drift 14s ease-in-out infinite alternate;
+  }
+  .sway {
+    animation: sway 5s ease-in-out infinite alternate;
+    transform-origin: 50% 0;
+  }
+  .shake {
+    animation: shake 0.34s linear 3;
+  }
+}
+
+@keyframes drift {
+  from {
+    transform: translateX(-24px);
+  }
+  to {
+    transform: translateX(24px);
+  }
+}
+@keyframes sway {
+  from {
+    transform: rotate(-4deg);
+  }
+  to {
+    transform: rotate(4deg);
+  }
+}
+@keyframes shake {
+  25% {
+    transform: translateX(-14px);
+  }
+  75% {
+    transform: translateX(14px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:focus-within {
+    scroll-behavior: auto;
+  }
+  .drift,
+  .sway,
+  .shake {
+    animation: none;
+  }
+  .sky-tint {
+    transition: none;
+  }
 }
