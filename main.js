@@ -263,7 +263,7 @@ expressApp.get('/projector', (req, res) => {
 function broadcastDevices() {
   const deviceList = Array.from(remoteDevices.values());
   mainWindow?.webContents.send('timer:devicesUpdate', deviceList);
-  io.emit('timer:devicesUpdate', deviceList);
+  io.to(CONTROLLER_ROOM).emit('timer:devicesUpdate', deviceList);
 }
 
 io.on('connection', (socket) => {
