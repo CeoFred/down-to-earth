@@ -61,6 +61,7 @@
         "zip"
       ],
       "icon": "build/icon.icns",
+      "x64ArchFiles": "**/node_modules/@grandi/**",
       "category": "public.app-category.productivity",
       "extendInfo": {
         "NSLocalNetworkUsageDescription": "Down to Earth uses your local network for remote control and NDI video output.",
