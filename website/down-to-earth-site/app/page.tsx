@@ -1,45 +1,25 @@
 import {
   AppleLogo,
   ArrowRight,
+  BellRinging,
   Broadcast,
+  CalendarDots,
   CheckCircle,
   ClockCountdown,
   DownloadSimple,
-  Gauge,
   GlobeHemisphereWest,
   LockKey,
   MonitorPlay,
   PlugsConnected,
-  ShieldCheck,
   Sparkle,
   WindowsLogo,
 } from "@phosphor-icons/react/dist/ssr"
 import Image from "next/image"
+import Link from "next/link"
 
+import { SiteFooter, SiteHeader } from "@/components/site-chrome"
 import { Button } from "@/components/ui/button"
-
-const version = "1.1.0"
-
-const downloads = {
-  macUniversal: {
-    label: "Download for macOS",
-    detail: "Universal DMG for Apple Silicon and Intel Macs",
-    size: "202 MB",
-    href: `https://github.com/CeoFred/down-to-earth/releases/download/1.5.0/Down.to.Earth-1.1.0-mac-universal.zip`,
-  },
-  macArm: {
-    label: "Apple Silicon DMG",
-    detail: "Smaller build for M-series Macs",
-    size: "114 MB",
-    href: `https://github.com/CeoFred/down-to-earth/releases/download/1.5.0/Down.to.Earth-1.0.0-arm64-mac.zip`,
-  },
-  windows: {
-    label: "Download for Windows",
-    detail: "Windows x64 installer",
-    size: "96 MB",
-    href: `https://github.com/CeoFred/down-to-earth/releases/download/1.5.0/Down.to.Earth-1.1.0-win-x64.exe`,
-  },
-}
+import { downloads, nextVersion, version } from "@/lib/release"
 
 const screenshots = {
   controller: {
@@ -54,49 +34,94 @@ const screenshots = {
   },
 }
 
-const features = [
+// `next` marks what is in the source but not yet in a published download.
+const featureGroups: { title: string; icon: typeof AppleLogo; items: { text: string; next?: boolean }[] }[] = [
   {
-    title: "Projector-first timing",
-    copy: "Run a clean, high-contrast stage display with countdown, clock, title, notes, and progress bar controls that can be shown independently.",
-    icon: MonitorPlay,
-  },
-  {
-    title: "Remote room control",
-    copy: "Share a local controller link or public tunnel, protect it with a PIN, and monitor connected phones, tablets, browsers, and projector clients.",
-    icon: GlobeHemisphereWest,
-  },
-  {
-    title: "Show-ready rundown",
-    copy: "Build playlist items, attach production notes, run next or previous segments, and keep active progress visible while the room keeps moving.",
-    icon: Broadcast,
-  },
-  {
-    title: "Precise wrap-up cues",
-    copy: "Set yellow and red thresholds, flash behavior, overtime warnings, title reads, TTS reminders, and item-level preset overrides.",
+    title: "Timer",
     icon: ClockCountdown,
+    items: [
+      { text: "Start, pause, resume, reset and drag through time" },
+      { text: "Quick presets and your own saved ones" },
+      { text: "Overtime counting once time is up" },
+      { text: "Hours, and a delayed start", next: true },
+    ],
   },
   {
-    title: "Fast operator workflow",
-    copy: "Quick presets, custom saved timers, live notes, reusable stage messages, timeline scrubbing, and reset-safe controls keep operation calm.",
-    icon: Gauge,
+    title: "Playlist",
+    icon: Broadcast,
+    items: [
+      { text: "A rundown of named items with their own times and notes" },
+      { text: "Auto-advance, or move on by hand" },
+      { text: "Paste a whole list, drag to reorder, duplicate", next: true },
+      { text: "Transition screens and closing messages between items", next: true },
+    ],
   },
   {
-    title: "Local-first by design",
-    copy: "The app runs from your machine, serves devices on your network, and keeps the projector usable even when internet access is not part of the plan.",
-    icon: ShieldCheck,
+    title: "Event countdown",
+    icon: CalendarDots,
+    items: [
+      { text: "Count down to a date and time, such as New Year", next: true },
+      { text: "Its own screen, separate from the main timer", next: true },
+      { text: "Words above or below the numbers", next: true },
+      { text: "Text, a picture or a video when it reaches zero", next: true },
+    ],
+  },
+  {
+    title: "Messages and cues",
+    icon: BellRinging,
+    items: [
+      { text: "Live notes and a library of reusable stage messages" },
+      { text: "Yellow and red warnings, flashing, milestones" },
+      { text: "Alarm sound and spoken announcements" },
+      { text: "Attention effects, more alarm sounds and your own", next: true },
+    ],
+  },
+  {
+    title: "Appearance and displays",
+    icon: MonitorPlay,
+    items: [
+      { text: "Size, colour and font for timer, title, notes and clock" },
+      { text: "Show or hide each part, or focus on one" },
+      { text: "Backgrounds with gradients and pictures", next: true },
+      { text: "Text that fits any screen size", next: true },
+    ],
+  },
+  {
+    title: "Remote and streaming",
+    icon: GlobeHemisphereWest,
+    items: [
+      { text: "Control from a phone, tablet or browser, with a PIN" },
+      { text: "Projector view in a browser, device blocking, public tunnel" },
+      { text: "QR codes to connect, and remembered sign-in", next: true },
+      { text: "NDI® output for vision mixers and streaming software", next: true },
+      { text: "Update notices inside the app", next: true },
+    ],
   },
 ]
 
 const workflow = [
-  "Open the desktop app on the production computer.",
-  "Send the projector window to the room display or external screen.",
-  "Share the controller link with trusted operators or keep it on the host machine.",
-  "Build a rundown, start a timer, and send title or notes live as the program changes.",
+  {
+    step: "Open the desktop app on the production computer.",
+    detail: "It serves the controller and the projector, and saves your settings.",
+  },
+  {
+    step: "Send the projector window to the room display.",
+    detail: "Open it, choose the screen and make it full screen.",
+  },
+  {
+    step: "Share the controller link with trusted operators.",
+    detail: "Other devices enter a PIN, and you can block any of them.",
+  },
+  {
+    step: "Start a timer or run your playlist.",
+    detail: "Titles, notes, warnings and messages stay in step on every display.",
+  },
 ]
 
 const specs = [
-  ["Platforms", "macOS universal DMG, macOS Apple Silicon DMG, Windows x64 installer"],
+  ["Platforms", "macOS universal (Apple Silicon and Intel), Windows x64"],
   ["Current version", version],
+  ["Next version", `${nextVersion}, not released yet`],
   ["Display modes", "Countdown, overtime, clock, title, notes, progress bar, focus mode"],
   ["Remote access", "Local network controller, optional tunnel, PIN protection, device blocking"],
   ["Best fit", "Church services, conferences, rehearsals, live rooms, streaming teams, event production"],
@@ -116,14 +141,26 @@ const faqs = [
   {
     question: "What should Mac users download?",
     answer:
-      "Most Mac users should choose the universal DMG. Apple Silicon users who want the smaller file can use the Apple Silicon DMG.",
+      "The universal build. It runs on both Apple Silicon and Intel Macs. Unzip it and open the app.",
+  },
+  {
+    question: "Why are some features marked as coming soon?",
+    answer: `They are finished in the source code but not in the ${version} download. They arrive with ${nextVersion}.`,
   },
   {
     question: "Is this build signed?",
     answer:
-      "The current beta artifacts may still show operating-system trust prompts until final code signing and notarization are configured.",
+      "Not yet, so your computer may warn you. On Windows choose More info, then Run anyway. On macOS allow it under System Settings, Privacy & Security.",
   },
 ]
+
+function Soon() {
+  return (
+    <span className="inline-block rounded border border-[#8b6b2f]/40 px-1.5 text-[11px] leading-5 font-medium whitespace-nowrap text-[#8b6b2f]">
+      Coming in {nextVersion}
+    </span>
+  )
+}
 
 function PlatformDownload({
   icon: Icon,
@@ -169,44 +206,7 @@ function PlatformDownload({
 export default function Page() {
   return (
     <main className="min-h-svh bg-background text-foreground">
-      <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
-        <nav className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between px-4 lg:px-6">
-          <a href="#top" className="flex min-w-0 items-center gap-3">
-            <Image
-              src="/brand/down-to-earth-logo.png"
-              alt="Down to Earth"
-              width={36}
-              height={36}
-              loading="eager"
-              style={{ width: "36px", height: "36px" }}
-              className="size-9 rounded-md object-cover"
-            />
-          </a>
-          <div className="hidden items-center gap-6 text-sm text-muted-foreground md:flex">
-            <a href="#preview" className="hover:text-foreground">
-              Preview
-            </a>
-            <a href="#features" className="hover:text-foreground">
-              Features
-            </a>
-            <a href="#workflow" className="hover:text-foreground">
-              Workflow
-            </a>
-            <a href="#downloads" className="hover:text-foreground">
-              Downloads
-            </a>
-            <a href="#faq" className="hover:text-foreground">
-              FAQ
-            </a>
-          </div>
-          <Button asChild size="sm">
-            <a href="#downloads">
-              <DownloadSimple className="size-4" weight="bold" />
-              Download
-            </a>
-          </Button>
-        </nav>
-      </header>
+      <SiteHeader />
 
       <section
         id="top"
@@ -242,7 +242,7 @@ export default function Page() {
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
               <Button asChild className="h-12 px-5 text-base">
-                <a href={downloads.macUniversal.href}>
+                <a href={downloads.mac.href}>
                   <AppleLogo className="size-5" weight="fill" />
                   Download macOS
                 </a>
@@ -348,15 +348,30 @@ export default function Page() {
               Everything the room needs, visible when it matters.
             </h2>
           </div>
+          <p className="mt-4 max-w-2xl text-sm leading-7 text-muted-foreground">
+            Features marked <Soon /> are not in the {version} download yet.
+          </p>
           <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {features.map((feature) => (
-              <article key={feature.title} className="rounded-lg border bg-card p-5 shadow-sm">
-                <feature.icon className="size-7 text-[#50633d]" weight="duotone" />
-                <h3 className="mt-5 text-lg font-semibold">{feature.title}</h3>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">{feature.copy}</p>
+            {featureGroups.map((group) => (
+              <article key={group.title} className="rounded-lg border bg-card p-5 shadow-sm">
+                <group.icon className="size-7 text-[#50633d]" weight="duotone" />
+                <h3 className="mt-5 text-lg font-semibold">{group.title}</h3>
+                <ul className="mt-3 grid gap-2 text-sm leading-6 text-muted-foreground">
+                  {group.items.map((item) => (
+                    <li key={item.text}>
+                      {item.text} {item.next && <Soon />}
+                    </li>
+                  ))}
+                </ul>
               </article>
             ))}
           </div>
+          <Button asChild variant="outline" className="mt-8 h-11 px-5">
+            <Link href="/how-to">
+              How to use every feature
+              <ArrowRight className="size-4" weight="bold" />
+            </Link>
+          </Button>
         </div>
       </section>
 
@@ -373,23 +388,14 @@ export default function Page() {
             </p>
           </div>
           <div className="grid gap-3">
-            {workflow.map((step, index) => (
+            {workflow.map(({ step, detail }, index) => (
               <div key={step} className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-[48px_1fr]">
                 <div className="flex size-12 items-center justify-center rounded-md bg-secondary font-semibold">
                   {index + 1}
                 </div>
                 <div>
                   <h3 className="font-medium">{step}</h3>
-                  <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                    {index === 0 &&
-                      "The host app serves the controller, projector, socket updates, and saved production settings."}
-                    {index === 1 &&
-                      "The projector window can be opened, focused, reloaded, and controlled from the settings surface."}
-                    {index === 2 &&
-                      "Remote clients can require a PIN, and connected devices can be monitored or blocked."}
-                    {index === 3 &&
-                      "Titles, notes, warning colors, messages, and wrap-up behavior stay synchronized across displays."}
-                  </p>
+                  <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p>
                 </div>
               </div>
             ))}
@@ -406,18 +412,17 @@ export default function Page() {
                 Choose your platform and install.
               </h2>
               <p className="mt-4 text-sm leading-7 text-muted-foreground">
-                These buttons redirect to the matching GitHub Release asset instead of storing large
-                installers inside this repository. For macOS, the universal build is the safest default;
-                the Apple Silicon build is smaller for M-series Macs.
+                Downloads come from the {version} release on GitHub. One macOS build covers both Apple
+                Silicon and Intel Macs.
               </p>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
               <PlatformDownload
                 icon={AppleLogo}
-                title={downloads.macUniversal.label}
-                detail={downloads.macUniversal.detail}
-                size={downloads.macUniversal.size}
-                href={downloads.macUniversal.href}
+                title={downloads.mac.label}
+                detail={downloads.mac.detail}
+                size={downloads.mac.size}
+                href={downloads.mac.href}
                 primary
               />
               <PlatformDownload
@@ -429,15 +434,6 @@ export default function Page() {
                 primary
               />
             </div>
-          </div>
-          <div className="mt-4 max-w-md">
-            <PlatformDownload
-              icon={AppleLogo}
-              title={downloads.macArm.label}
-              detail={downloads.macArm.detail}
-              size={downloads.macArm.size}
-              href={downloads.macArm.href}
-            />
           </div>
         </div>
       </section>
@@ -472,7 +468,7 @@ export default function Page() {
             <PlugsConnected className="size-7 text-[#50633d]" weight="duotone" />
             <h3 className="mt-4 text-lg font-semibold">Network-aware control</h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Local URLs, projector URLs, QR codes, and optional public tunnel controls stay in one output tab.
+              Controller and projector links, the PIN and the optional public tunnel stay in one place.
             </p>
           </div>
           <div className="rounded-lg border bg-card p-5">
@@ -502,33 +498,7 @@ export default function Page() {
         </div>
       </section>
 
-      <footer className="border-t py-8">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between lg:px-6">
-          <div className="flex items-center gap-3">
-            <Image
-              src="/brand/down-to-earth-logo.png"
-              alt=""
-              width={32}
-              height={32}
-              loading="eager"
-              style={{ width: "32px", height: "32px" }}
-              className="size-8 rounded-md object-cover"
-            />
-            <span>Down to Earth {version}</span>
-          </div>
-          <div className="flex gap-4">
-            <a href="#downloads" className="hover:text-foreground">
-              Downloads
-            </a>
-            <a href="#features" className="hover:text-foreground">
-              Features
-            </a>
-            <a href="#top" className="hover:text-foreground">
-              Back to top
-            </a>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
     </main>
   )
 }
